@@ -24,10 +24,14 @@
 package il.ac.bgu.cs.bp.bpjs.bprogramio;
 
 import il.ac.bgu.cs.bp.bpjs.BPjs;
+import il.ac.bgu.cs.bp.bpjs.internal.ScriptableUtils;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Set;
+import org.mozilla.javascript.NativeMap;
+import org.mozilla.javascript.NativeSet;
+import org.mozilla.javascript.ScriptableObject;
 import org.mozilla.javascript.serialize.ScriptableInputStream;
 
 /**
@@ -48,9 +52,13 @@ public class BPJSStubInputStream extends ScriptableInputStream {
 
     @Override
     protected Object resolveObject(Object obj) throws IOException {
-        return ( obj instanceof StreamObjectStub )
-            ? stubbers.get(((StreamObjectStub)obj).getStubberId()).objectFor((StreamObjectStub) obj)
-            : super.resolveObject(obj);
+        if ( obj instanceof StreamObjectStub ) {
+            return stubbers.get(((StreamObjectStub)obj).getStubberId()).objectFor((StreamObjectStub) obj);
+        }
+        if ( obj instanceof NativeSet || obj instanceof NativeMap ) {
+            ScriptableUtils.rehash((ScriptableObject) obj);
+        }
+        return super.resolveObject(obj);
     }
 
     @Override

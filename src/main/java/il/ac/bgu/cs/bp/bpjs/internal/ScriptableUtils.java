@@ -32,6 +32,7 @@ import static java.util.stream.Collectors.joining;
 import java.util.stream.IntStream;
 
 import org.mozilla.javascript.*;
+import org.mozilla.javascript.Hashtable;
 
 /**
  * Some methods to make working with {@link Scriptable} easier.
@@ -52,6 +53,21 @@ public class ScriptableUtils {
         return stringify(aScope);
     }
     
+    /**
+     * Repairs a {@code Set} or a {@code Map} that was just deserialized. Rhino saves the
+     * identity hash codes of its keys, so without this, objects used as keys are not found.
+     *
+     * @param setOrMap a {@link NativeSet} or a {@link org.mozilla.javascript.NativeMap}.
+     */
+    public static void rehash( ScriptableObject setOrMap ) {
+        Hashtable table = (Hashtable) StructuralComparator.read(
+            StructuralComparator.field(setOrMap.getClass(), "entries"), setOrMap);
+        List<Object[]> items = new ArrayList<>();
+        table.forEach( e -> items.add(new Object[]{e.key(), e.value()}) );
+        table.clear();
+        items.forEach( i -> table.put(i[0], i[1]) );
+    }
+
     /**
      * Deep-compare of {@code o1} and {@code o2}. Recurses down these objects,
      * when needed.
@@ -109,7 +125,8 @@ public class ScriptableUtils {
         Set<Object> o2Ids = new HashSet<>(Arrays.asList(o2.getIds()));
         
         return o1Ids.equals(o2Ids) &&
-                o1Ids.stream().allMatch(id -> jsEquals(o1.get(id), o2.get(id)));
+                o1Ids.stream().allMatch(id -> jsEquals(o1.get(id), o2.get(id))) &&
+                jsListEquals(StructuralComparator.privateContents(o1), StructuralComparator.privateContents(o2));
     }
     
     /**

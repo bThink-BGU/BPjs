@@ -40,9 +40,7 @@ function makeBT(plan) {
 plans.forEach( p => makeBT(p) );
 
 // For future reference: Below is the "pure"/"unrolled" version
-// of the above program. It has 25 states (5*5). The nicer above
-// program has about 182 states. Probably due to internal loop 
-// counters etc.
+// of the above program. Both have 25 states (5*5).
 // 
 //bp.registerBThread("ad", function(){
 //   bp.sync({request:bp.Event("a")}); 

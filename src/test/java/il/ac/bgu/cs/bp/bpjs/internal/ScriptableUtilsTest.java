@@ -319,6 +319,20 @@ public class ScriptableUtilsTest {
             )
         );
     }
-    
-    
+
+    @Test
+    public void jsEqualsComparesContentsOfBuiltInObjects() {
+        String[] values = {"new Set([1, {n: 1}])", "new Set([1, {n: 2}])", "new Map([['k', 1]])", "new Map([['k', 2]])",
+            "new Map([[{n: 1}, 1]])", "new Date(1)", "new Date(2)", "new Uint8Array([1])", "new Uint8Array([2])",
+            "new Number(1)", "new Number(2)", "{s: new Set([1])}", "{s: new Set([2])}"};
+        for (String a : values) {
+            for (String b : values) {
+                Object first = evaluateJS("(" + a + ")");
+                Object second = evaluateJS("(" + b + ")");
+                assertEquals(a + " and " + b, a.equals(b), ScriptableUtils.jsEquals(first, second));
+                if (a.equals(b)) assertEquals(a, ScriptableUtils.jsHashCode(first), ScriptableUtils.jsHashCode(second));
+            }
+        }
+        assertTrue(ScriptableUtils.jsEquals(evaluateJS("new Set([1, 2])"), evaluateJS("new Set([2, 1])")));
+    }
 }

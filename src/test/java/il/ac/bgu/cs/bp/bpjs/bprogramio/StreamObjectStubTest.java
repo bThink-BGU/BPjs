@@ -131,6 +131,17 @@ public class StreamObjectStubTest {
         // We just check that there are no serialization / de-serialization errors.
         vfr.verify(bprog);
     }
+
+    /** Older versions saved sets using this stub, with an implicit version number. */
+    @Test
+    public void setsSavedByOlderVersionsCanBeRead() {
+        assertEquals(5752375498956549553L,
+            java.io.ObjectStreamClass.lookup(BuiltInStubber.NativeSetStub.class).getSerialVersionUID());
+
+        StreamObjectStub saved = new BuiltInStubber.NativeSetStub(java.util.Set.of("a"));
+        Object restored = new BuiltInStubberFactory().build(new StringBProgram("")).objectFor(saved);
+        assertEquals("Set[\"a\"]", il.ac.bgu.cs.bp.bpjs.internal.ScriptableUtils.stringify(restored));
+    }
 }
 
 class NonSerializable {
@@ -165,6 +176,4 @@ class NonSerializable {
         final NonSerializable other = (NonSerializable) obj;
         return Objects.equals(this.data, other.data);
     }
-    
-    
 }
