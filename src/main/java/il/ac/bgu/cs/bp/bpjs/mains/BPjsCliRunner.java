@@ -126,12 +126,6 @@ public class BPjsCliRunner {
             vfr.setDebugMode( switchPresent("-v", args));
             vfr.setProgressListener(new PrintDfsVerifierListener() );
             
-            if ( switchPresent("--full-state-storage", args) ) {
-                println("Using full state storage");
-                vfr.setVisitedStateStore( new BThreadSnapshotVisitedStateStore() );
-            } else {
-                vfr.setVisitedStateStore( new BProgramSnapshotVisitedStateStore() );
-            }
             if ( switchPresent("--liveness", args) ) {
                 vfr.addInspection(ExecutionTraceInspections.HOT_SYSTEM);
                 vfr.addInspection(ExecutionTraceInspections.HOT_BTHREADS);

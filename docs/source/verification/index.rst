@@ -130,13 +130,13 @@ Hot Termination
 From the Command Line
 ~~~~~~~~~~~~~~~~~~~~~
 
-To verify a b-program from the commandline, simply add the ``--verify`` switch. Use ``--full-state-storage`` to force the verification to use the full state data when determining whether a state was visited (requires more memory). To concentrate on liveness violations, add the ``--liveness`` switch. To limit the (possibly infinite) depth of the scan, use ``--max-trace-length``:
+To verify a b-program from the commandline, simply add the ``--verify`` switch. To concentrate on liveness violations, add the ``--liveness`` switch. To limit the (possibly infinite) depth of the scan, use ``--max-trace-length``:
 
 .. code-block:: bash
 
   $ java -jar bpjs.jar --verify hello-possibly-broken-world.js
-  $ java -jar bpjs.jar --verify --full-state-storage hello-possibly-broken-world.js
-  $ java -jar bpjs.jar --verify --liveness --full-state-storage hello-possibly-broken-world.js
+  $ java -jar bpjs.jar --verify --max-trace-length=100 hello-possibly-broken-world.js
+  $ java -jar bpjs.jar --verify --liveness hello-possibly-broken-world.js
 
 
 Assertions During Runtime
