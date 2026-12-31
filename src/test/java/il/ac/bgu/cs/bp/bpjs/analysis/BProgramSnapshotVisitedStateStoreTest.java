@@ -95,6 +95,10 @@ public class BProgramSnapshotVisitedStateStoreTest {
             + "  bp.sync({request: bp.Event('start')});\n"
             + "  var i = 0; while (true) { bp.hot(true).sync({request: bp.Event('e' + i)}); i = (i + 1) % 3; } });"));
 
+        // Copying replaces bp.eventSets, so the start state differs from all others.
+        programs.put("start state that differs from its copy", source("const E = bp.eventSets;\n"
+            + "bp.registerBThread('t', function () { while (true) { bp.sync({request: bp.Event('e')}); } });"));
+
         programs.put("number", steps("0", "s++", "s"));
         programs.put("set", steps("new Set([0])", "s = new Set([Array.from(s)[0] + 1])", "Array.from(s)[0]"));
         programs.put("date", steps("new Date(0)", "s.setTime(s.getTime() + 1)", "s.getTime()"));

@@ -32,7 +32,9 @@ States that cannot be serialized are kept as live objects. Today this can only h
 
 **The current path.** The verifier, the trace, and the store share the compact forms (`SavedStates`), so each state is serialized once.
 
-- Only the last state of the path is a live object. When the search goes deeper, the previous one is released.
+- Only the start state and the last state of the path are live objects. When the search goes deeper, the previous one is released.
+- The start state may differ from its copies, e.g. if it refers to `bp.eventSets`, so comparing it with its copy would change the state count.
+- A state that the caller still holds is not rebuilt.
 - When the search returns to a state, it is rebuilt for each event left to try. This was also done before, since every event needs its own copy.
 - Cycles are found by comparing hashes first, and then as in the store.
 - `ExecutionTrace.Entry.getState()` rebuilds the state when called, so custom inspections and listeners keep working. `getHotBThreadNames()` is new, and lets inspections check a cycle without rebuilding its states.
@@ -69,7 +71,7 @@ States that cannot be serialized are kept as live objects. Today this can only h
 - States with the same hash that are not equal are kept apart.
 - A final state that cannot be serialized.
 - `clear()` allows using the store for another program.
-- The states of the path are not kept live, except for the last one.
+- The states of the path are not kept live, except for the first and the last.
 - In every violation found, triggering the events of the trace leads to the states in it.
 
 ## Delivery

@@ -70,6 +70,15 @@ class SavedStates {
     private BProgramSyncSnapshot lastSnapshot;
     private State last;
 
+    /**
+     * Keeps the start state as a live object. It may differ from its copies, e.g. if it refers
+     * to {@code bp.eventSets}. All other states are created from copies.
+     */
+    void keepLive(BProgramSyncSnapshot startState) {
+        last = new State(hash(startState), null, startState);
+        lastSnapshot = startState;
+    }
+
     State of(BProgramSyncSnapshot snapshot) {
         if (snapshot == lastSnapshot) return last;
         if (archive == null) {

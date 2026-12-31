@@ -48,8 +48,8 @@ public class CompactPathTest {
             vfr.setVisitedStateStore(store);
             vfr.addInspection(ExecutionTraceInspection.named("path", trace -> {
                 List<ExecutionTrace.Entry> nodes = trace.getNodes();
-                if (nodes.size() > 1 && !trace.isCyclic()) {
-                    assertFreed(new WeakReference<>(nodes.get(0).getState()));
+                if (nodes.size() > 2 && !trace.isCyclic()) {
+                    assertFreed(new WeakReference<>(nodes.get(1).getState()));
                     assertSame(trace.getLastState(), trace.getLastState());
                     checked[0]++;
                 }
@@ -65,6 +65,21 @@ public class CompactPathTest {
             System.gc();
         }
         assertNull("The state is still held", state.get());
+    }
+
+    @Test
+    public void startStateIsNotReplacedByItsCopy() throws Exception {
+        Set<BProgramSyncSnapshot> states = new HashSet<>();
+        DfsBProgramVerifier vfr = new DfsBProgramVerifier();
+        vfr.addInspection(ExecutionTraceInspection.named("states", trace -> {
+            trace.getNodes().forEach(n -> states.add(n.getState()));
+            return Optional.empty();
+        }));
+        VerificationResult res = vfr.verify(BProgramSnapshotVisitedStateStoreTest.programs()
+            .get("start state that differs from its copy").get());
+        assertEquals(2, res.getScannedStatesCount());
+        assertEquals(2, res.getScannedEdgesCount());
+        assertEquals(2, states.size());
     }
 
     /** Inspections that keep states, e.g. to build a graph, need not compare copies of them. */
