@@ -40,6 +40,8 @@ public class DfsTraversalNode {
     private final Set<BEvent> selectableEvents;
     private final BEvent lastEvent;
     private final Iterator<BEvent> iterator;
+    /** Kept while there are more events to try. */
+    private BProgramSyncSnapshotCloner cloner;
 
     protected DfsTraversalNode(BProgram bp, BProgramSyncSnapshot systemState, BEvent e) {
         this.bprog = bp;
@@ -100,7 +102,7 @@ public class DfsTraversalNode {
         };
         try {
             DfsTraversalNode next = new DfsTraversalNode(bprog, 
-                BProgramSyncSnapshotCloner.clone(systemState).triggerEvent(e, exSvc, Collections.singletonList(l),bprog.getStorageModificationStrategy()), e);
+                copyState().triggerEvent(e, exSvc, Collections.singletonList(l),bprog.getStorageModificationStrategy()), e);
             if ( caughtException[0] != null ) {
                 if ( caughtException[0] instanceof BPjsRuntimeException ){
                     throw (BPjsRuntimeException)(caughtException[0]);
@@ -113,6 +115,12 @@ public class DfsTraversalNode {
         } catch ( InterruptedException ie ) {
             throw new BPjsRuntimeException("Thread interrupted during event invocaiton", ie);
         }
+    }
+
+    private BProgramSyncSnapshot copyState() {
+        BProgramSyncSnapshotCloner c = (cloner != null) ? cloner : new BProgramSyncSnapshotCloner(systemState);
+        cloner = iterator.hasNext() ? c : null; // no more events, so save memory.
+        return c.copy();
     }
 
     /**

@@ -90,12 +90,12 @@ public class BProgramIO {
     }
     
     /**
-     * Creates an instance for a single in-memory copy. Copied functions share the
+     * Creates an instance for in-memory copies. Copied functions share the
      * code of the original ones, so <strong>only the returned instance can read what
      * it writes</strong>. Not thread-safe.
      * 
      * @param bprogram the program whose objects are copied.
-     * @return an instance for making one copy.
+     * @return an instance for making copies.
      */
     public static BProgramIO forCopying(BProgram bprogram) {
         return new BProgramIO(bprogram, true);

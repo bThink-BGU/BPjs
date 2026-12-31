@@ -2,10 +2,12 @@ package il.ac.bgu.cs.bp.bpjs.model;
 
 import il.ac.bgu.cs.bp.bpjs.BPjs;
 import il.ac.bgu.cs.bp.bpjs.bprogramio.BProgramSyncSnapshotCloner;
+import il.ac.bgu.cs.bp.bpjs.internal.StructuralHash;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import org.junit.Test;
+import org.mozilla.javascript.Context;
 
 import static il.ac.bgu.cs.bp.bpjs.model.StorageModificationStrategy.PASSTHROUGH;
 import static org.junit.Assert.assertEquals;
@@ -29,10 +31,19 @@ public class BThreadSyncSnapshotContentsTest {
                 String title = v1 + " and " + v2 + (state == live ? "" : ", copied");
                 assertEquals(title, expected, pair.get(0).equals(pair.get(1)));
                 assertEquals(title, expected, pair.get(1).equals(pair.get(0)));
-                if (expected) assertEquals(title, pair.get(0).hashCode(), pair.get(1).hashCode());
+                if (expected) {
+                    assertEquals(title, pair.get(0).hashCode(), pair.get(1).hashCode());
+                    assertEquals(title, hash(pair.get(0)), hash(pair.get(1)));
+                }
             }
         } finally {
             BPjs.getExecutorServiceMaker().returnService(exSvc);
+        }
+    }
+
+    private static long hash(BThreadSyncSnapshot bt) {
+        try (Context cx = BPjs.enterRhinoContext()) {
+            return StructuralHash.of(bt.getContinuation());
         }
     }
 
@@ -76,6 +87,13 @@ public class BThreadSyncSnapshotContentsTest {
         assertEquality(true, "new Set(['a', 'b'])", "new Set(['b', 'a'])");
         assertEquality(true, "new Set([{n: 1}, {n: 2}])", "new Set([{n: 2}, {n: 1}])");
         assertEquality(true, "new Map([['a', 1], ['b', 2]])", "new Map([['b', 2], ['a', 1]])");
+        assertEquality(true, "{a: 1, b: 2}", "{b: 2, a: 1}");
+    }
+
+    @Test
+    public void integersEqualDoubles() throws Exception {
+        assertEquality(true, "1", "(0.5 + 0.5)");
+        assertEquality(true, "{n: 1}", "{n: 0.5 + 0.5}");
     }
 
     /** Changing {@code v} later affects the global {@code g} in only one of the b-threads. */

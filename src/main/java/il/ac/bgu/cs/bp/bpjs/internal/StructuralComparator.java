@@ -253,7 +253,7 @@ public final class StructuralComparator {
         }
     }
 
-    private static Object valueOf(Scriptable s, Object id) {
+    static Object valueOf(Scriptable s, Object id) {
         try {
             if (id instanceof Symbol) return ((SymbolScriptable) s).get((Symbol) id, s);
             return id instanceof Integer ? s.get((int) id, s) : s.get((String) id, s);
@@ -344,7 +344,7 @@ public final class StructuralComparator {
         return String.valueOf(((ScriptOrFn<?>) scriptOrFn).getDescriptor().getRawSource());
     }
 
-    private static Object[] variables(Object frame) {
+    static Object[] variables(Object frame) {
         Object source = read(FRAME_FIELDS.get(0), frame); // variables may be stored in another frame
         Object[] stack = ((Object[]) read(FRAME_FIELDS.get(1), source)).clone();
         double[] numbers = (double[]) read(FRAME_FIELDS.get(2), source);
@@ -354,7 +354,7 @@ public final class StructuralComparator {
         return stack;
     }
 
-    private static List<Field> fieldsOf(Class<?> aClass) {
+    static List<Field> fieldsOf(Class<?> aClass) {
         return FIELDS.computeIfAbsent(aClass, c -> {
             List<Field> fields = new ArrayList<>();
             for (Class<?> k = c; k != null; k = k.getSuperclass()) {
