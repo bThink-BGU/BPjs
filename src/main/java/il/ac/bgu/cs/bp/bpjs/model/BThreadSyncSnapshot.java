@@ -3,6 +3,7 @@ package il.ac.bgu.cs.bp.bpjs.model;
 import il.ac.bgu.cs.bp.bpjs.bprogramio.ContinuationComparator;
 import il.ac.bgu.cs.bp.bpjs.execution.jsproxy.MapProxy;
 import il.ac.bgu.cs.bp.bpjs.internal.ScriptableUtils;
+import il.ac.bgu.cs.bp.bpjs.internal.StructuralComparator;
 import java.io.Serializable;
 import java.util.Map;
 import java.util.Optional;
@@ -210,8 +211,11 @@ public class BThreadSyncSnapshot implements Serializable {
             return (other.continuation == null) && entryPoint.equals(other.entryPoint);
         } else {
             if (other.getContinuation() == null) return false;
-            if (org.mozilla.javascript.NativeContinuation.equalImplementations(continuation,other.getContinuation())) return true;
-            // Rhino's comparison misses some equal states.
+            try {
+                if (StructuralComparator.areEqual(continuation, other.getContinuation())) return true;
+            } catch (RuntimeException e) {
+                // Some objects cannot be compared by structure. Try the serialized form.
+            }
             try {
                 return ContinuationComparator.areEqual(continuation, other.getContinuation());
             } catch (java.io.IOException | RuntimeException e) {

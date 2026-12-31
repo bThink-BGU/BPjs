@@ -1,0 +1,87 @@
+package il.ac.bgu.cs.bp.bpjs.model;
+
+import il.ac.bgu.cs.bp.bpjs.BPjs;
+import il.ac.bgu.cs.bp.bpjs.bprogramio.BProgramSyncSnapshotCloner;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import org.junit.Test;
+
+import static il.ac.bgu.cs.bp.bpjs.model.StorageModificationStrategy.PASSTHROUGH;
+import static org.junit.Assert.assertEquals;
+
+/** Equality of b-threads that differ only in the contents of built-in objects. */
+public class BThreadSyncSnapshotContentsTest {
+
+    private static void assertEquality(boolean expected, String v1, String v2) throws Exception {
+        String src = "var count = 0;\n"
+            + "var g = {n: 1};\n"
+            + "function withSymbol(n) { var o = {}; o[Symbol.iterator] = n; return o; }\n"
+            + "function hold(v) { bp.registerBThread('t' + (count++), function () { bp.sync({request: bp.Event('x')}); v; }); }\n"
+            + "hold(" + v1 + "); hold(" + v2 + ");";
+        ExecutorService exSvc = BPjs.getExecutorServiceMaker().borrowWithName("BThreadSyncSnapshotContentsTest");
+        try {
+            BProgramSyncSnapshot live = new StringBProgram(src).setup().start(exSvc, PASSTHROUGH);
+            for (BProgramSyncSnapshot state : List.of(live, BProgramSyncSnapshotCloner.clone(live))) {
+                List<BThreadSyncSnapshot> pair = new ArrayList<>(state.getBThreadSnapshots());
+                assertEquals(2, pair.size());
+                pair.forEach( bt -> bt.setName("t") );
+                String title = v1 + " and " + v2 + (state == live ? "" : ", copied");
+                assertEquals(title, expected, pair.get(0).equals(pair.get(1)));
+                assertEquals(title, expected, pair.get(1).equals(pair.get(0)));
+                if (expected) assertEquals(title, pair.get(0).hashCode(), pair.get(1).hashCode());
+            }
+        } finally {
+            BPjs.getExecutorServiceMaker().returnService(exSvc);
+        }
+    }
+
+    @Test
+    public void sameContentsAreEqual() throws Exception {
+        for (String v : new String[]{
+                "new Set([1, 'a', undefined, null, NaN])", "new Set([{n: 1}, {n: 2}])", "new Set([new Set([1])])",
+                "new Map([['k', {n: 1}], [1, new Set([2])]])", "new Map([[{n: 1}, 'a'], [{n: 2}, 'b']])",
+                "new Date(5)", "new Date(NaN)", "new Uint8Array([1, 2])", "new Float64Array([0.5])", "new ArrayBuffer(3)",
+                "new Number(5)", "new String('ab')", "new Boolean(true)", "/a+/g", "Symbol('s')", "[1, 2].map(x => x)",
+                "bp.Event('e', {n: 1})", "(x => () => x)(5)", "Math.max", "withSymbol(1)",
+                "(function () { var m = new Map(); m.set('self', m); return m; })()" }) {
+            assertEquality(true, v, v);
+        }
+    }
+
+    @Test
+    public void differentContentsAreUnequal() throws Exception {
+        String[][] pairs = {
+            {"new Set([1])", "new Set([2])"}, {"new Set([1])", "new Set([1, 2])"}, {"new Set([1])", "new Set(['1'])"},
+            {"new Set([{n: 1}])", "new Set([{n: 2}])"}, {"new Set([undefined])", "new Set(['undefined'])"},
+            {"new Map([['k', 1]])", "new Map([['k', 2]])"}, {"new Map([['k', 1]])", "new Map([['j', 1]])"},
+            {"new Map([[{n: 1}, 1], [{n: 2}, 2]])", "new Map([[{n: 1}, 2], [{n: 2}, 1]])"},
+            {"new Date(5)", "new Date(6)"}, {"new Uint8Array([1, 2])", "new Uint8Array([1, 3])"},
+            {"new Uint8Array([1, 2]).subarray(0, 1)", "new Uint8Array([1, 2]).subarray(1, 2)"},
+            {"new ArrayBuffer(3)", "new ArrayBuffer(4)"}, {"new Number(5)", "new Number(6)"},
+            {"new String('ab')", "new String('cd')"}, {"new Boolean(true)", "new Boolean(false)"},
+            {"(x => () => x)(5)", "(x => () => x)(6)"}, {"Math.max", "Math.min"}, {"parseInt", "parseFloat"},
+            {"withSymbol(1)", "withSymbol(2)"}, {"{n: 1}", "{n: 1, m: 1}"},
+            {"Object.create({n: 1})", "Object.create({n: 2})"}, {"Object.assign([1], {n: 1})", "Object.assign([1], {n: 2})"}, {"1", "'1'"}, {"0", "-0"},
+            {"(function (a) { return a; }).bind(null, 1)", "(function (a) { return a; }).bind(null, 2)"},
+            {"(x => () => x)((function (a) { return a; }).bind(null, 1))", "(x => () => x)((function (a) { return a; }).bind(null, 2))"} };
+        for (String[] p : pairs) {
+            assertEquality(false, p[0], p[1]);
+        }
+    }
+
+    /** As in plain objects, whose property order is not compared either. */
+    @Test
+    public void insertionOrderIsIgnored() throws Exception {
+        assertEquality(true, "new Set(['a', 'b'])", "new Set(['b', 'a'])");
+        assertEquality(true, "new Set([{n: 1}, {n: 2}])", "new Set([{n: 2}, {n: 1}])");
+        assertEquality(true, "new Map([['a', 1], ['b', 2]])", "new Map([['b', 2], ['a', 1]])");
+    }
+
+    /** Changing {@code v} later affects the global {@code g} in only one of the b-threads. */
+    @Test
+    public void globalObjectAndItsCopyAreUnequal() throws Exception {
+        assertEquality(false, "g", "{n: 1}");
+        assertEquality(true, "g", "g");
+    }
+}
