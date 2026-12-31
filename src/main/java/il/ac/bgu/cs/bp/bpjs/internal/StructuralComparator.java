@@ -1,8 +1,12 @@
 package il.ac.bgu.cs.bp.bpjs.internal;
 
 import il.ac.bgu.cs.bp.bpjs.BPjs;
+import java.io.Externalizable;
+import java.io.Serializable;
 import java.lang.reflect.Field;
+import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
@@ -17,8 +21,10 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.mozilla.javascript.BoundFunction;
 import org.mozilla.javascript.Context;
 import org.mozilla.javascript.Function;
 import org.mozilla.javascript.Hashtable;
@@ -42,6 +48,7 @@ import org.mozilla.javascript.Wrapper;
  * Compares continuations by structure. Unlike Rhino's {@code NativeContinuation.equalImplementations},
  * it also compares the contents of objects that keep them in private fields (such as {@code Set}
  * and {@code Date}), and values captured by functions.
+ * Serializable Java objects that do not override {@code equals} are compared by their fields.
  *
  * <p>As in Rhino, the order of properties is ignored. So is the order of {@code Set} and
  * {@code Map} items.
@@ -76,6 +83,7 @@ public final class StructuralComparator {
     private static final String RHINO_PACKAGE = "org.mozilla.javascript.";
     private static final String FRAME_CLASS = RHINO_PACKAGE + "Interpreter$CallFrame";
     private static final Map<Class<?>, List<Field>> FIELDS = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, Optional<List<Field>>> SAVED_FIELDS = new ConcurrentHashMap<>();
     private static final List<Field> FRAME_FIELDS;
     private static final Method START_OPERATION;
     private static final Method GET_IDS;
@@ -187,7 +195,9 @@ public final class StructuralComparator {
 
         List<Field> fields = fieldsOf(a.getClass());
         if (fields.isEmpty() && !(a instanceof Scriptable || a instanceof ScriptOrFn || a instanceof Collection || a instanceof Map)) {
-            return a.equals(b);
+            if (a.equals(b)) return true;
+            fields = savedFieldsOf(a.getClass());
+            if (fields == null) return false;
         }
 
         if (matches.containsKey(a)) return matches.get(a) == b;
@@ -235,6 +245,8 @@ public final class StructuralComparator {
     private static Map<Object, Object> properties(Scriptable s) {
         Map<Object, Object> properties = new HashMap<>();
         for (Object id : ids(s)) {
+            // These only throw an error, and stop doing so in copies.
+            if (s instanceof BoundFunction && ("caller".equals(id) || "arguments".equals(id))) continue;
             // Copying a symbol creates another symbol, so symbols are matched by their names.
             Object key = id instanceof Symbol ? List.of(((Symbol) id).getName()) : id;
             if (properties.containsKey(key)) throw new IllegalStateException("Symbols share a name: " + key);
@@ -366,6 +378,34 @@ public final class StructuralComparator {
             }
             return fields;
         });
+    }
+
+    /**
+     * @return the fields that are copied with objects of class {@code c}, or {@code null} if
+     *         these objects should be compared using {@code equals}.
+     */
+    private static List<Field> savedFieldsOf(Class<?> c) {
+        return SAVED_FIELDS.computeIfAbsent(c, k -> Optional.ofNullable(findSavedFields(k))).orElse(null);
+    }
+
+    private static List<Field> findSavedFields(Class<?> c) {
+        try {
+            if (!Serializable.class.isAssignableFrom(c) || Externalizable.class.isAssignableFrom(c)
+                || c.getMethod("equals", Object.class).getDeclaringClass() != Object.class) return null;
+            List<Field> fields = new ArrayList<>();
+            for (Class<?> k = c; k != Object.class; k = k.getSuperclass()) {
+                for (Field f : k.getDeclaredFields()) {
+                    if (Modifier.isStatic(f.getModifiers())) continue;
+                    if (!Serializable.class.isAssignableFrom(k)) return null; // this field is not copied
+                    if (Modifier.isTransient(f.getModifiers())) continue;
+                    f.setAccessible(true);
+                    fields.add(f);
+                }
+            }
+            return fields;
+        } catch (NoSuchMethodException | InaccessibleObjectException e) {
+            return null;
+        }
     }
 
     static Field field(Class<?> aClass, String name) {
