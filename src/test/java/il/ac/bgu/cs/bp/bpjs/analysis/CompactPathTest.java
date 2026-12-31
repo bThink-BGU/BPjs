@@ -6,6 +6,8 @@ import il.ac.bgu.cs.bp.bpjs.bprogramio.BProgramSyncSnapshotCloner;
 import il.ac.bgu.cs.bp.bpjs.model.BEvent;
 import il.ac.bgu.cs.bp.bpjs.model.BProgram;
 import il.ac.bgu.cs.bp.bpjs.model.BProgramSyncSnapshot;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -18,7 +20,8 @@ import org.junit.Before;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -46,9 +49,7 @@ public class CompactPathTest {
             vfr.addInspection(ExecutionTraceInspection.named("path", trace -> {
                 List<ExecutionTrace.Entry> nodes = trace.getNodes();
                 if (nodes.size() > 1 && !trace.isCyclic()) {
-                    BProgramSyncSnapshot state = nodes.get(0).getState();
-                    assertNotSame(state, nodes.get(0).getState());
-                    assertEquals(state, nodes.get(0).getState());
+                    assertFreed(new WeakReference<>(nodes.get(0).getState()));
                     assertSame(trace.getLastState(), trace.getLastState());
                     checked[0]++;
                 }
@@ -57,6 +58,31 @@ public class CompactPathTest {
             vfr.verify(BProgramSnapshotVisitedStateStoreTest.programs().get("counters").get());
             assertTrue(checked[0] > 0);
         }
+    }
+
+    private static void assertFreed(WeakReference<?> state) {
+        for (int i = 0; i < 50 && state.get() != null; i++) {
+            System.gc();
+        }
+        assertNull("The state is still held", state.get());
+    }
+
+    /** Inspections that keep states, e.g. to build a graph, need not compare copies of them. */
+    @Test
+    public void statesHeldByTheUserAreNotRebuilt() throws Exception {
+        List<BProgramSyncSnapshot> path = new ArrayList<>();
+        DfsBProgramVerifier vfr = new DfsBProgramVerifier();
+        vfr.addInspection(ExecutionTraceInspection.named("path", trace -> {
+            List<ExecutionTrace.Entry> nodes = trace.getNodes();
+            while (path.size() >= nodes.size() && !trace.isCyclic()) path.remove(path.size() - 1);
+            if (!trace.isCyclic()) path.add(trace.getLastState());
+            for (int i = 0; i < nodes.size(); i++) {
+                assertSame(path.get(i), nodes.get(i).getState());
+            }
+            return Optional.empty();
+        }));
+        vfr.verify(BProgramSnapshotVisitedStateStoreTest.programs().get("counters").get());
+        assertFalse(path.isEmpty());
     }
 
     @Test

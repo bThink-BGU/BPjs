@@ -61,7 +61,7 @@ public interface ExecutionTrace {
         
         /**
          * The verifier does not keep all states as live objects, so this may rebuild the
-         * state, and return a new copy on each call.
+         * state. While the result is in use, further calls return the same object.
          *
          * @return the state of the b-program at this point of the trace.
          */

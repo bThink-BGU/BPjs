@@ -26,6 +26,7 @@ package il.ac.bgu.cs.bp.bpjs.analysis;
 import il.ac.bgu.cs.bp.bpjs.model.BEvent;
 import il.ac.bgu.cs.bp.bpjs.model.BProgram;
 import il.ac.bgu.cs.bp.bpjs.model.BProgramSyncSnapshot;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -56,10 +57,13 @@ public class ArrayExecutionTrace implements ExecutionTrace {
         private final Set<String> hotBThreadNames;
         /** {@code null} after {@link #release()}. */
         private BProgramSyncSnapshot live;
+        /** Prevents rebuilding states that the user still holds. */
+        private WeakReference<BProgramSyncSnapshot> recent;
 
         SavedEntry( BProgramSyncSnapshot aState, SavedStates.State aSavedState ) {
             super(null);
             live = aState;
+            recent = new WeakReference<>(aState);
             saved = aSavedState;
             hotBThreadNames = hotBThreadNames(aState);
         }
@@ -71,7 +75,12 @@ public class ArrayExecutionTrace implements ExecutionTrace {
 
         @Override
         public BProgramSyncSnapshot getState() {
-            return (live != null) ? live : saved.get();
+            BProgramSyncSnapshot state = (live != null) ? live : recent.get();
+            if ( state == null ) {
+                state = saved.get();
+                recent = new WeakReference<>(state);
+            }
+            return state;
         }
 
         @Override
