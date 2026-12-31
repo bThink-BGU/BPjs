@@ -80,7 +80,11 @@ public class BPJSStubOutputStream extends ScriptableOutputStream {
             return null;
         }
         SerializationStubber srs = stubbers.get(obj.getClass());
-        return srs == null ? super.replaceObject(obj) : srs.stubFor(obj);
+        if (srs != null) return srs.stubFor(obj);
+        Object replacement = super.replaceObject(obj);
+        if (replacement != obj) return replacement;
+        BuiltInFunctions.Reference reference = BuiltInFunctions.referenceTo(obj);
+        return reference == null ? obj : reference;
     }
     
 }

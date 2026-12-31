@@ -69,6 +69,11 @@ public class BuiltInObjectsVerificationTest {
     }
 
     @Test
+    public void stringObject() throws Exception {
+        assertCounts("new String('')", "v = new String(v + 'x')", "v.length");
+    }
+
+    @Test
     public void nestedSet() throws Exception {
         assertCounts("{m: new Map([['s', new Set()]])}", "v.m.get('s').add(v.m.get('s').size)", "v.m.get('s').size");
     }
@@ -145,7 +150,7 @@ public class BuiltInObjectsVerificationTest {
         VerificationResult res = verify(
             "bp.registerBThread('t', function () {\n"
           + "  var m = new Map([['k', 1]]), s = new Set([1]), u = new Uint8Array([1, 2]);\n"
-          + "  var b = new Boolean(false), a = new ArrayBuffer(3), d = new Date(7), n = new Number(7);\n"
+          + "  var b = new Boolean(false), a = new ArrayBuffer(3), d = new Date(7), n = new Number(7), str = new String('ab');\n"
           + "  for (var i = 0; i < 3; i++) { bp.sync({request: bp.Event('step')}); }\n"
           + "  bp.ASSERT(m.size === 1 && m.get('k') === 1 && m instanceof Map, 'Map');\n"
           + "  bp.ASSERT(s.size === 1 && s.has(1) && s instanceof Set, 'Set');\n"
@@ -154,6 +159,7 @@ public class BuiltInObjectsVerificationTest {
           + "  bp.ASSERT(a.byteLength === 3 && a instanceof ArrayBuffer, 'ArrayBuffer');\n"
           + "  bp.ASSERT(d.getTime() === 7 && d instanceof Date, 'Date');\n"
           + "  bp.ASSERT(n.valueOf() === 7 && n instanceof Number, 'Number');\n"
+          + "  bp.ASSERT(str.length === 2 && str[1] === 'b' && str instanceof String, 'String');\n"
           + "});");
         assertEquals("", res.getViolation().map(v -> v.describe()).orElse(""));
     }
@@ -187,5 +193,58 @@ public class BuiltInObjectsVerificationTest {
           + "  bp.ASSERT(m.extra === 'extra', 'own property');\n"
           + "});");
         assertEquals("", res.getViolation().map(v -> v.describe()).orElse(""));
+    }
+
+    @Test
+    public void builtInFunctionsAreNotCopied() throws Exception {
+        VerificationResult res = new DfsBProgramVerifier().verify(new StringBProgram(
+            "bp.registerBThread('t', function () { let fs = [Math.max, [].map, parseInt, Object.keys, arguments[Symbol.iterator]];"
+            + "  bp.sync({request: bp.Event('e')});"
+            + "  [Math.max, [].map, parseInt, Object.keys, [].values].forEach((f, i) => bp.ASSERT(f === fs[i], 'changed: ' + i)); });"));
+        assertFalse(res.getViolation().map(Object::toString).orElse(""), res.isViolationFound());
+    }
+
+    /** The first reference is copied before the second one is created. */
+    @Test
+    public void referencesToBuiltInFunctionsDoNotAddStates() throws Exception {
+        for (String f : new String[]{"arguments", "Math.max", "[].map"}) {
+            DfsBProgramVerifier vfr = new DfsBProgramVerifier();
+            vfr.setMaxTraceLength(20);
+            VerificationResult res = vfr.verify(new StringBProgram(
+                "function f() { let x = " + f + "; bp.sync({request: bp.Event('e')}); return x; }"
+                + "bp.registerBThread('t', function () { let y = " + f + "; while (true) f(); });"));
+            assertEquals(f, 1, res.getScannedStatesCount());
+        }
+    }
+
+    /** A Java object that does not override {@code equals}. */
+    public static class Counter implements java.io.Serializable {
+        private final java.util.Map<String, Integer> values = new java.util.HashMap<>();
+        private Counter self = this;
+        private transient Object cache = new Object();
+
+        public int get() {
+            return values.getOrDefault("n", 0);
+        }
+
+        public void increment() {
+            values.put("n", get() + 1);
+        }
+    }
+
+    @Test
+    public void javaObjectsAreComparedByContents() throws Exception {
+        String[] steps = {"", "if (c.get() < 3) c.increment();", "c.increment(); bp.ASSERT(c.get() !== 4, 'reached 4');"};
+        int[] states = {1, 4};
+        for (int i = 0; i < steps.length; i++) {
+            StringBProgram bprog = new StringBProgram(
+                "bp.registerBThread('t', function () { while (true) { bp.sync({request: bp.Event('step')}); " + steps[i] + " } });");
+            bprog.putInGlobalScope("c", new Counter());
+            DfsBProgramVerifier vfr = new DfsBProgramVerifier();
+            vfr.setMaxTraceLength(40);
+            VerificationResult res = vfr.verify(bprog);
+            assertEquals(steps[i], i == 2, res.isViolationFound());
+            if (i < 2) assertEquals(steps[i], states[i], res.getScannedStatesCount());
+        }
     }
 }

@@ -70,6 +70,43 @@ public class BThreadSyncSnapshotContentsTest {
         }
     }
 
+    @Test
+    public void statesEqualTheirCopies() throws Exception {
+        ExecutorService exSvc = BPjs.getExecutorServiceMaker().borrowWithName("BThreadSyncSnapshotContentsTest");
+        try {
+            for (String v : new String[]{"bp", "bp.eventSets.all", "bp.store", "bp.EventSet('es', e => true)",
+                    "bp.Event('e', {n: 1})", "/a+/g", "new Map([[1, {}]])", "new Set([{}])", "new Date(5)", "x => x",
+                    "new String('ab')", "new String('')", "new Number(5)", "new Boolean(true)", "new Uint8Array([1, 2])",
+                    "new DataView(new ArrayBuffer(3))", "Symbol('s')", "[1, , 'a']", "Object.freeze({n: 1})",
+                    "(function () { return arguments; })(1, 2)", "(function () {}).bind(null, 1)",
+                    "java.lang.Integer.valueOf(3)", "Math", "JSON", "BigInt(5)"}) {
+                BProgramSyncSnapshot state = new StringBProgram(
+                    "const g = " + v + "; bp.registerBThread('t', function () { bp.sync({request: bp.Event('x')}); });"
+                ).setup().start(exSvc, PASSTHROUGH);
+                assertEquals(v, state, BProgramSyncSnapshotCloner.clone(state));
+            }
+        } finally {
+            BPjs.getExecutorServiceMaker().returnService(exSvc);
+        }
+    }
+
+    /** These b-threads differ only in their changes to the store, until the changes are applied. */
+    @Test
+    public void bthreadsThatBecomeEqualAreMerged() throws Exception {
+        ExecutorService exSvc = BPjs.getExecutorServiceMaker().borrowWithName("BThreadSyncSnapshotContentsTest");
+        try {
+            BProgramSyncSnapshot state = new StringBProgram(
+                "['a', 'b'].forEach(k => bp.registerBThread('t', function () {"
+                + "  bp.store.put(k, 1); k = 0; bp.sync({request: bp.Event('x')}); }));"
+            ).setup().start(exSvc, PASSTHROUGH);
+            assertEquals(2, state.getDataStore().size());
+            assertEquals(1, state.getBThreadSnapshots().size());
+            assertEquals(state, BProgramSyncSnapshotCloner.clone(state));
+        } finally {
+            BPjs.getExecutorServiceMaker().returnService(exSvc);
+        }
+    }
+
     /** As in plain objects, whose property order is not compared either. */
     @Test
     public void insertionOrderIsIgnored() throws Exception {

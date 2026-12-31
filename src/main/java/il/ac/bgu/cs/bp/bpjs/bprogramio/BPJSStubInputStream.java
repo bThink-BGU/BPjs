@@ -55,8 +55,13 @@ public class BPJSStubInputStream extends ScriptableInputStream {
         if ( obj instanceof StreamObjectStub ) {
             return stubbers.get(((StreamObjectStub)obj).getStubberId()).objectFor((StreamObjectStub) obj);
         }
+        if ( obj instanceof BuiltInFunctions.Reference ) {
+            return ((BuiltInFunctions.Reference) obj).resolve();
+        }
         if ( obj instanceof NativeSet || obj instanceof NativeMap ) {
             ScriptableUtils.rehash((ScriptableObject) obj);
+        } else if ( ScriptableUtils.isStringObject(obj) ) {
+            ScriptableUtils.restoreLength((ScriptableObject) obj);
         }
         return super.resolveObject(obj);
     }

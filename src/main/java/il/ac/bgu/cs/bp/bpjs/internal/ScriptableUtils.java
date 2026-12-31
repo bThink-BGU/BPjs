@@ -68,6 +68,23 @@ public class ScriptableUtils {
         items.forEach( i -> table.put(i[0], i[1]) );
     }
 
+    /** @return {@code true} iff {@code o} was created using {@code new String(...)}. */
+    public static boolean isStringObject( Object o ) {
+        return o != null && o.getClass().getName().equals("org.mozilla.javascript.NativeString");
+    }
+
+    /**
+     * Repairs a {@code String} object that was just deserialized. Rhino does not save its {@code length}.
+     *
+     * @param stringObject an object for which {@link #isStringObject(Object)} is {@code true}.
+     */
+    public static void restoreLength( ScriptableObject stringObject ) {
+        CharSequence value = (CharSequence) StructuralComparator.read(
+            StructuralComparator.field(stringObject.getClass(), "string"), stringObject);
+        stringObject.defineProperty("length", value::length, null,
+            ScriptableObject.DONTENUM | ScriptableObject.READONLY | ScriptableObject.PERMANENT);
+    }
+
     /**
      * Deep-compare of {@code o1} and {@code o2}. Recurses down these objects,
      * when needed.
