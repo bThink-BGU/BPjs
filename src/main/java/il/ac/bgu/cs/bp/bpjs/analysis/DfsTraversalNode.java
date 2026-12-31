@@ -35,13 +35,15 @@ public class DfsTraversalNode {
         return new DfsTraversalNode(bp, seed, null);
     }
 
-    private final BProgramSyncSnapshot systemState;
+    /** {@code null} after {@link #release()}, if the state can be rebuilt. */
+    private BProgramSyncSnapshot systemState;
     private final BProgram bprog;
     private final Set<BEvent> selectableEvents;
     private final BEvent lastEvent;
     private final Iterator<BEvent> iterator;
-    /** Kept while there are more events to try. */
-    private BProgramSyncSnapshotCloner cloner;
+    private SavedStates.State saved;
+    /** Used for making copies. Kept only while this node is the last one in the path. */
+    private byte[] serialized;
 
     protected DfsTraversalNode(BProgram bp, BProgramSyncSnapshot systemState, BEvent e) {
         this.bprog = bp;
@@ -63,7 +65,7 @@ public class DfsTraversalNode {
     private String stateString() {
 
         StringBuilder str = new StringBuilder();
-        systemState.getBThreadSnapshots().forEach(
+        getSystemState().getBThreadSnapshots().forEach(
                 s -> str.append("\t").append(s.toString()).append(" {").append(s.getSyncStatement()).append("} \n"));
 
         return str.toString();
@@ -118,9 +120,25 @@ public class DfsTraversalNode {
     }
 
     private BProgramSyncSnapshot copyState() {
-        BProgramSyncSnapshotCloner c = (cloner != null) ? cloner : new BProgramSyncSnapshotCloner(systemState);
-        cloner = iterator.hasNext() ? c : null; // no more events, so save memory.
-        return c.copy();
+        if (saved == null || !saved.isSerialized()) {
+            return BProgramSyncSnapshotCloner.clone(systemState);
+        }
+        if (serialized == null) {
+            serialized = saved.getBytes();
+        }
+        return saved.rebuild(serialized);
+    }
+
+    void setSavedState(SavedStates.State aSavedState) {
+        saved = aSavedState;
+    }
+
+    /** Called when the search goes deeper. From now on, the state is rebuilt when needed. */
+    void release() {
+        serialized = null;
+        if (saved != null && saved.isSerialized()) {
+            systemState = null;
+        }
     }
 
     /**
@@ -137,7 +155,7 @@ public class DfsTraversalNode {
     }
 
     public BProgramSyncSnapshot getSystemState() {
-        return systemState;
+        return (systemState != null) ? systemState : saved.get();
     }
 
     public Set<BEvent> getSelectableEvents() {
@@ -148,7 +166,7 @@ public class DfsTraversalNode {
     public int hashCode() {
         final int prime = 31;
         int result = 1;
-        result = prime * result + Objects.hash(systemState);
+        result = prime * result + Objects.hash(getSystemState());
         //result = prime * result + Objects.hash(lastEvent);
         return result;
     }
@@ -170,7 +188,7 @@ public class DfsTraversalNode {
             return false;
         }
 
-        return Objects.equals(systemState, other.getSystemState());
+        return Objects.equals(getSystemState(), other.getSystemState());
     }
 
 }

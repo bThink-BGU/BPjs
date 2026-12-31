@@ -26,9 +26,12 @@ package il.ac.bgu.cs.bp.bpjs.analysis;
 import il.ac.bgu.cs.bp.bpjs.model.BEvent;
 import il.ac.bgu.cs.bp.bpjs.model.BProgram;
 import il.ac.bgu.cs.bp.bpjs.model.BProgramSyncSnapshot;
+import il.ac.bgu.cs.bp.bpjs.model.BThreadSyncSnapshot;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * A trace of a single execution of a b-program. Contains the ordered sequence of
@@ -56,8 +59,29 @@ public interface ExecutionTrace {
             this(aState, null);
         }
         
+        /**
+         * The verifier does not keep all states as live objects, so this may rebuild the
+         * state, and return a new copy on each call.
+         *
+         * @return the state of the b-program at this point of the trace.
+         */
         public BProgramSyncSnapshot getState() {
             return state;
+        }
+
+        /**
+         * Does not rebuild the state, so it is faster than using {@link #getState()}.
+         *
+         * @return names of the b-threads that are at a hot sync.
+         */
+        public Set<String> getHotBThreadNames() {
+            return hotBThreadNames(state);
+        }
+
+        static Set<String> hotBThreadNames(BProgramSyncSnapshot aState) {
+            if (aState == null) return Set.of(); // the last event caused an error
+            return aState.getBThreadSnapshots().stream().filter(bt -> bt.getSyncStatement().isHot())
+                         .map(BThreadSyncSnapshot::getName).collect(Collectors.toSet());
         }
 
         public Optional<BEvent> getEvent() {
@@ -70,7 +94,7 @@ public interface ExecutionTrace {
         
         @Override
         public String toString() {
-            return "[Trace.Entry state:" + state + ", event:" + event + ']';
+            return "[Trace.Entry state:" + getState() + ", event:" + event + ']';
         }
 
         @Override
@@ -85,17 +109,14 @@ public interface ExecutionTrace {
             if (this == obj) {
                 return true;
             }
-            if (obj == null) {
-                return false;
-            }
-            if (getClass() != obj.getClass()) {
+            if (!(obj instanceof Entry)) {
                 return false;
             }
             final Entry other = (Entry) obj;
             if (!Objects.equals(this.event, other.event)) {
                 return false;
             }
-            return Objects.equals(this.state, other.state);
+            return Objects.equals(getState(), other.getState());
         }
         
     }

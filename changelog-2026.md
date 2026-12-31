@@ -2,8 +2,8 @@
 
 ## 2026-12
 
-* :arrow_up: Verification uses less memory, since `BProgramSnapshotVisitedStateStore` (the default) keeps visited states as differences. It may take about 20% longer. `getStates()` now returns copies. ([#249](https://github.com/bThink-BGU/BPjs/issues/249))
-* :arrow_up: Verification serializes each state once, instead of once per event.
+* :arrow_up: Verification uses much less memory, since visited states and the states of the current path are kept as differences. `BProgramSnapshotVisitedStateStore.getStates()` and `ExecutionTrace.Entry.getState()` may now return a new copy on each call. ([#249](https://github.com/bThink-BGU/BPjs/issues/249), [#257](https://github.com/bThink-BGU/BPjs/issues/257))
+* :sparkles: `ExecutionTrace.Entry.getHotBThreadNames()` lets inspections check for hot b-threads without rebuilding states.
 * :sparkles: Snapshots, b-threads and functions can be saved without repeating the global scope: pass the result of `BProgramIO::captureBaseline` when saving and when loading. ([#248](https://github.com/bThink-BGU/BPjs/issues/248))
 * :sparkles: `BProgramIO` can save single functions.
 * :arrow_up: Copies made during verification and by `bp.fork` share function code. ([#26](https://github.com/bThink-BGU/BPjs/issues/26), [#215](https://github.com/bThink-BGU/BPjs/issues/215))

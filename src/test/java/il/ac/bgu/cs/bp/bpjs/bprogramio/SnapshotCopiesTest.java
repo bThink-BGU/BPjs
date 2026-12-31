@@ -42,11 +42,12 @@ public class SnapshotCopiesTest {
 
     @Test
     public void copiesOfTheSameSnapshotAreIndependent() throws Exception {
-        BProgramSyncSnapshotCloner cloner = new BProgramSyncSnapshotCloner(first);
-        BProgramSyncSnapshot advanced = advance(cloner.copy());
+        SnapshotArchive archive = new SnapshotArchive(first.getBProgram());
+        byte[] bytes = archive.serialize(first);
+        BProgramSyncSnapshot advanced = advance(archive.deserialize(bytes));
         assertNotEquals(first, advanced);
-        assertEquals(first, cloner.copy());
-        assertEquals(advanced, advance(cloner.copy()));
+        assertEquals(first, archive.deserialize(bytes));
+        assertEquals(advanced, advance(archive.deserialize(bytes)));
     }
 
     @Test

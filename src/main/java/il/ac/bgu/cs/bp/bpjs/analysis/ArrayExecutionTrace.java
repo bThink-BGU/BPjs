@@ -27,11 +27,10 @@ import il.ac.bgu.cs.bp.bpjs.model.BEvent;
 import il.ac.bgu.cs.bp.bpjs.model.BProgram;
 import il.ac.bgu.cs.bp.bpjs.model.BProgramSyncSnapshot;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  *
@@ -48,14 +47,46 @@ public class ArrayExecutionTrace implements ExecutionTrace {
     
     private final BProgram bprogram;
     
-    private static final int[] BLOOM_KEYS = new int[]{1,13,37};
-    /**
-     * Bloom filter for exiting BProgramSyncSnapshot. NOT ENTRIES, SNAPSHOTS!
-     */
-    private final int[] bloomFilter = new int[256];
-    
+    /** When {@code null}, all states are kept as live objects. */
+    private final SavedStates savedStates;
+
+    /** An entry whose state can be kept in a compact form only. */
+    private static final class SavedEntry extends Entry {
+        final SavedStates.State saved;
+        private final Set<String> hotBThreadNames;
+        /** {@code null} after {@link #release()}. */
+        private BProgramSyncSnapshot live;
+
+        SavedEntry( BProgramSyncSnapshot aState, SavedStates.State aSavedState ) {
+            super(null);
+            live = aState;
+            saved = aSavedState;
+            hotBThreadNames = hotBThreadNames(aState);
+        }
+
+        void release() {
+            saved.pack();
+            live = null;
+        }
+
+        @Override
+        public BProgramSyncSnapshot getState() {
+            return (live != null) ? live : saved.get();
+        }
+
+        @Override
+        public Set<String> getHotBThreadNames() {
+            return hotBThreadNames;
+        }
+    }
+
     public ArrayExecutionTrace( BProgram aBProgram ) {
+        this(aBProgram, null);
+    }
+
+    ArrayExecutionTrace( BProgram aBProgram, SavedStates someSavedStates ) {
         bprogram = aBProgram;
+        savedStates = someSavedStates;
     }
     
     @Override
@@ -107,23 +138,24 @@ public class ArrayExecutionTrace implements ExecutionTrace {
     }
     
     public void push( BProgramSyncSnapshot aState ) {
-        stack.add( new Entry(aState) );
-        int curHash = Objects.hashCode(aState);
-        for ( int i=0; i<BLOOM_KEYS.length; i++ ){
-            bloomFilter[ Math.abs(curHash*BLOOM_KEYS[i])%bloomFilter.length ]++;
-        }
+        // There is no state when the last event caused an error.
+        stack.add( (savedStates == null || aState == null) ? new Entry(aState)
+                                                           : new SavedEntry(aState, savedStates.of(aState)) );
     }
-    
+
     public Entry pop() {
         cycleToIndex = -1;
-        Entry onWayOut = stack.remove(stack.size()-1);
-        int curHash = Objects.hashCode(onWayOut.getState());
-        for ( int i=0; i<BLOOM_KEYS.length; i++ ){
-            bloomFilter[ Math.abs(curHash*BLOOM_KEYS[i])%bloomFilter.length ]--;
-        } 
-        return onWayOut;
+        return stack.remove(stack.size()-1);
     }
-    
+
+    /** From now on, keep the last state only in its compact form. */
+    void releaseLastState() {
+        Entry e = stack.get(stack.size()-1);
+        if ( e instanceof SavedEntry ) {
+            ((SavedEntry)e).release();
+        }
+    }
+
     public void advance( BEvent anEvent, BProgramSyncSnapshot nextState ){
         stack.get(stack.size()-1).setEvent(anEvent);
         push( nextState );
@@ -136,24 +168,23 @@ public class ArrayExecutionTrace implements ExecutionTrace {
     }
     
     public int indexOf( BProgramSyncSnapshot bpss ) {
-        // The bloom pre-check was removed because snapshot equality may now rely on
-        // continuation serialization fallbacks, while the hash code stays coarser.
-        // Keeping the bloom check could therefore reject equal states too early.
-        
-        // if OK, check for real
+        if ( savedStates != null ) {
+            savedStates.of(bpss);
+        }
         for ( int i=0; i<stack.size(); i++ ) {
-            boolean eq = stack.get(i).getState().equals(bpss);
+            Entry e = stack.get(i);
+            boolean eq = (e instanceof SavedEntry) ? savedStates.isLast(((SavedEntry)e).saved)
+                                                   : bpss.equals(e.getState());
             if ( eq ) {
                 return i;
             }
         }
         return -1;
     }
-    
+
     public void clear() {
         stack.clear();
         cycleToIndex=-1;
-        Arrays.fill(bloomFilter, 0);
     }
     
 }

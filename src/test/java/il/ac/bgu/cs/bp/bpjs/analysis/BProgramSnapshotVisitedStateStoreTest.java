@@ -58,7 +58,7 @@ public class BProgramSnapshotVisitedStateStoreTest {
         return () -> new StringBProgram(src);
     }
 
-    private static Map<String, Supplier<BProgram>> programs() {
+    static Map<String, Supplier<BProgram>> programs() {
         Map<String, Supplier<BProgram>> programs = new LinkedHashMap<>();
         programs.put("counters", source("['a', 'b', 'c'].forEach(function (n) { bp.registerBThread(n, function () {\n"
             + "  for (var i = 0; i < 4; i++) { bp.sync({request: bp.Event(n + i)}); } }); });"));
@@ -90,6 +90,10 @@ public class BProgramSnapshotVisitedStateStoreTest {
             + "bp.registerBThread('t', function () {\n"
             + "  bp.sync({waitFor: bp.Event('a')}); bp.sync({waitFor: bp.Event('b')});\n"
             + "  var t = new java.lang.Thread(); bp.sync({waitFor: bp.Event('never')}); t; });"));
+
+        programs.put("hot cycle", source("bp.registerBThread('h', function () {\n"
+            + "  bp.sync({request: bp.Event('start')});\n"
+            + "  var i = 0; while (true) { bp.hot(true).sync({request: bp.Event('e' + i)}); i = (i + 1) % 3; } });"));
 
         programs.put("number", steps("0", "s++", "s"));
         programs.put("set", steps("new Set([0])", "s = new Set([Array.from(s)[0] + 1])", "Array.from(s)[0]"));

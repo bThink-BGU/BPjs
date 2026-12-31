@@ -146,11 +146,12 @@ public class DfsBProgramVerifier {
     private BProgram currentBProgram;
     private boolean debugMode = false;
     private final Set<ExecutionTraceInspection> inspections = new HashSet<>();
+    private SavedStates savedStates = new SavedStates();
     private ArrayExecutionTrace trace;
 
     public DfsBProgramVerifier(BProgram aBp) {
         currentBProgram = aBp;
-        trace = new ArrayExecutionTrace(currentBProgram);
+        trace = new ArrayExecutionTrace(currentBProgram, savedStates);
     }
 
     public DfsBProgramVerifier() { }
@@ -163,7 +164,11 @@ public class DfsBProgramVerifier {
         visitedEdgeCount = 0;
         currentPath.clear();
         visited.clear();
-        trace = new ArrayExecutionTrace(currentBProgram);
+        savedStates = new SavedStates();
+        if ( visited instanceof BProgramSnapshotVisitedStateStore ) {
+            ((BProgramSnapshotVisitedStateStore)visited).setSavedStates(savedStates);
+        }
+        trace = new ArrayExecutionTrace(currentBProgram, savedStates);
         
         // in case no verifications were specified, use the defauls set.
         if ( inspections.isEmpty() ) { 
@@ -364,7 +369,12 @@ public class DfsBProgramVerifier {
     }
     
     private void push(DfsTraversalNode n) {
+        if ( ! isPathEmpty() ) {
+            peek().release();
+            trace.releaseLastState();
+        }
         visited.store(n.getSystemState());
+        n.setSavedState(savedStates.of(n.getSystemState()));
         currentPath.add(n);
         if (isDebugMode()) {
             BPjs.log().fine("-visiting: " + n);

@@ -34,30 +34,10 @@ import java.io.IOException;
 public class BProgramSyncSnapshotCloner {
 
 	public static BProgramSyncSnapshot clone(BProgramSyncSnapshot src) {
-		return new BProgramSyncSnapshotCloner(src).copy();
-	}
-
-	private final BProgramIO io;
-	private final byte[] serialized;
-
-	/**
-	 * Prepares for making several copies of {@code src}, which is serialized only once.
-	 *
-	 * @param src the snapshot to copy
-	 */
-	public BProgramSyncSnapshotCloner(BProgramSyncSnapshot src) {
-		io = BProgramIO.forCopying(src.getBProgram());
+		BProgramIO io = BProgramIO.forCopying(src.getBProgram());
 		try {
-			serialized = io.serialize(src);
-		} catch (IOException ex) {
-			throw new RuntimeException("Failed to clone snapshot: " + ex.getMessage(), ex);
-		}
-	}
-
-	/** @return a new copy of the snapshot. */
-	public BProgramSyncSnapshot copy() {
-		try {
-			return io.deserialize(serialized);
+			BProgramSyncSnapshot result = io.deserialize(io.serialize(src));
+			return result;
 		} catch (IOException | ClassNotFoundException ex) {
 			throw new RuntimeException("Failed to clone snapshot: " + ex.getMessage(), ex);
 		}

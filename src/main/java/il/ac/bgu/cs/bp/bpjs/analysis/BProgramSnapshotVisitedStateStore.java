@@ -23,18 +23,11 @@
  */
 package il.ac.bgu.cs.bp.bpjs.analysis;
 
-import il.ac.bgu.cs.bp.bpjs.BPjs;
-import il.ac.bgu.cs.bp.bpjs.bprogramio.SnapshotArchive;
-import il.ac.bgu.cs.bp.bpjs.internal.StructuralHash;
 import il.ac.bgu.cs.bp.bpjs.model.BProgramSyncSnapshot;
-import il.ac.bgu.cs.bp.bpjs.model.BThreadSyncSnapshot;
-import java.io.IOException;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
-import org.mozilla.javascript.Context;
 
 /**
  * A visited state store that looks at the entire state of the b-program. To save memory,
@@ -45,28 +38,24 @@ import org.mozilla.javascript.Context;
 public class BProgramSnapshotVisitedStateStore implements VisitedStateStore {
 
     private static final class Entry {
-        /** {@code null} for states that cannot be serialized. */
-        final SnapshotArchive.Item item;
-        final BProgramSyncSnapshot live;
+        final SavedStates.State state;
         /** Another state with the same hash. */
         final Entry next;
 
-        Entry(SnapshotArchive.Item anItem, BProgramSyncSnapshot aLiveState, Entry nextEntry) {
-            item = anItem;
-            live = aLiveState;
+        Entry(SavedStates.State aState, Entry nextEntry) {
+            state = aState;
             next = nextEntry;
         }
     }
 
     private final Map<Long, Entry> visited = new HashMap<>();
-    private SnapshotArchive archive;
+    private SavedStates savedStates = new SavedStates();
     private long count = 0;
 
-    // The last state used. The verifier looks up a state, and then stores it.
-    private BProgramSyncSnapshot current;
-    private long currentHash;
-    /** {@code null} if {@link #current} cannot be serialized. */
-    private byte[] currentBytes;
+    /** Shares saved states with the verifier. Must be called when this store is empty. */
+    void setSavedStates(SavedStates someSavedStates) {
+        savedStates = someSavedStates;
+    }
 
     /**
      * @return copies of the visited states. All of them are rebuilt, so this may take
@@ -76,79 +65,33 @@ public class BProgramSnapshotVisitedStateStore implements VisitedStateStore {
         Set<BProgramSyncSnapshot> states = new HashSet<>();
         for (Entry first : visited.values()) {
             for (Entry e = first; e != null; e = e.next) {
-                states.add(stateOf(e));
+                states.add(e.state.get());
             }
         }
         return states;
     }
 
-    private BProgramSyncSnapshot stateOf(Entry e) {
-        try {
-            return (e.item == null) ? e.live : archive.deserialize(archive.unpack(e.item));
-        } catch (IOException | ClassNotFoundException ex) {
-            throw new IllegalStateException("Failed to read a visited state: " + ex.getMessage(), ex);
-        }
-    }
-
     @Override
     public void store(BProgramSyncSnapshot bpss) {
         if (isVisited(bpss)) return;
-        Entry next = visited.get(currentHash);
-        visited.put(currentHash, (currentBytes != null)
-            ? new Entry(archive.pack(currentBytes), null, next)
-            : new Entry(null, bpss, next));
+        SavedStates.State state = savedStates.of(bpss);
+        state.pack();
+        visited.put(state.hash, new Entry(state, visited.get(state.hash)));
         count++;
     }
 
     @Override
     public boolean isVisited(BProgramSyncSnapshot bpss) {
-        setCurrent(bpss);
-        try {
-            for (Entry e = visited.get(currentHash); e != null; e = e.next) {
-                if (isCurrent(e)) return true;
-            }
-            return false;
-        } catch (IOException | ClassNotFoundException ex) {
-            throw new IllegalStateException("Failed to read a visited state: " + ex.getMessage(), ex);
+        for (Entry e = visited.get(savedStates.of(bpss).hash); e != null; e = e.next) {
+            if (savedStates.isLast(e.state)) return true;
         }
-    }
-
-    private boolean isCurrent(Entry e) throws IOException, ClassNotFoundException {
-        if (e.item == null) return e.live.equals(current);
-        byte[] bytes = archive.unpack(e.item);
-        return Arrays.equals(bytes, currentBytes) || archive.deserialize(bytes).equals(current);
-    }
-
-    private void setCurrent(BProgramSyncSnapshot bpss) {
-        if (bpss == current) return;
-        if (archive == null) {
-            archive = new SnapshotArchive(bpss.getBProgram());
-        }
-        currentHash = hash(bpss);
-        try {
-            currentBytes = archive.serialize(bpss);
-        } catch (IOException | RuntimeException ex) {
-            currentBytes = null;
-        }
-        current = bpss;
-    }
-
-    private static long hash(BProgramSyncSnapshot bpss) {
-        try (Context cx = BPjs.enterRhinoContext()) {
-            long hash = bpss.hashCode();
-            for (BThreadSyncSnapshot bt : bpss.getBThreadSnapshots()) {
-                hash += StructuralHash.mix(bt.getName().hashCode() + StructuralHash.of(bt.getContinuation()));
-            }
-            return hash;
-        }
+        return false;
     }
 
     @Override
     public void clear() {
         visited.clear();
-        archive = null;
-        current = null;
-        currentBytes = null;
+        savedStates = new SavedStates();
         count = 0;
     }
 
