@@ -60,7 +60,7 @@ Test framework: JUnit 4 with Hamcrest. Tests live under `src/test/java` and corr
 | `execution.tasks` | `StartBThread`, `ResumeBThread`, `StartFork` | Runnable units for the thread pool |
 | `analysis` | `DfsBProgramVerifier`, `ExecutionTrace`, `VisitedStateStore`, `VerificationResult` | Model checking via DFS |
 | `analysis.violations` | `Violation`, `FailedAssertionViolation`, `JsErrorViolation` | Violation types |
-| `bprogramio` | `BProgramSyncSnapshotCloner`, serialization stubs | State cloning/serialization for verification |
+| `bprogramio` | `BProgramIO`, `SerializationBaseline`, `BProgramSyncSnapshotCloner`, serialization stubs | Saving state; state cloning for verification |
 | `bprogramio.log` | `BpLog`, `PrintStreamBpLog`, `BpListLog` | Logging infrastructure |
 | `exceptions` | `BPjsRuntimeException`, `BPjsCodeEvaluationException`, etc. | Typed exceptions |
 | `internal` | `ScriptableUtils`, `BPjsRhinoContextFactory`, `ExecutorServiceMaker` | Low-level Rhino and threading utilities |

@@ -37,12 +37,15 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.mozilla.javascript.Context;
 import org.mozilla.javascript.Function;
+import org.mozilla.javascript.Scriptable;
 
 /**
  * Serializes and de-serializes objects that contain {@link BProgram}-related
@@ -67,31 +70,42 @@ public class BProgramIO {
 
     private final BProgram bprogram;
     private final Set<SerializationStubber> stubbers = new HashSet<>();
+    
+    /** When {@code true}, serialized forms can only be read by {@code this}. */
+    private final boolean copyOnly;
 
     public BProgramIO(BProgram bprogram) {
+        this(bprogram, false);
+    }
+    
+    private BProgramIO(BProgram bprogram, boolean isCopyOnly) {
         this.bprogram = bprogram;
+        copyOnly = isCopyOnly;
         for ( var f : BPjs.getRegisteredStubberFactories() ) {
             stubbers.add( f.build(bprogram) );
         }
+        if ( copyOnly ) {
+            stubbers.add( new SharedCodeStubber() );
+        }
     }
-
+    
+    /**
+     * Creates an instance for a single in-memory copy. Copied functions share the
+     * code of the original ones, so <strong>only the returned instance can read what
+     * it writes</strong>. Not thread-safe.
+     * 
+     * @param bprogram the program whose objects are copied.
+     * @return an instance for making one copy.
+     */
+    public static BProgramIO forCopying(BProgram bprogram) {
+        return new BProgramIO(bprogram, true);
+    }
     public byte[] serialize(BProgramSyncSnapshot bpss) throws IOException {
         try (Context cx = BPjs.enterRhinoContext()) {
             try (ByteArrayOutputStream bytes = new ByteArrayOutputStream();
                 BPJSStubOutputStream outs = newOutputStream(bytes)
             ) {
-
-                outs.writeObject(new Header(bpss.getBThreadSnapshots().size(), bpss.getExternalEvents().size(), bpss.getViolationTag()));
-
-                outs.writeObject(bpss.getDataStore());
-                
-                for (BThreadSyncSnapshot bss : bpss.getBThreadSnapshots()) {
-                    writeBThreadSnapshot(bss, outs);
-                }
-
-                for (BEvent ee : bpss.getExternalEvents()) {
-                    outs.writeObject(ee);
-                }
+                writeSnapshot(bpss, bpss.getBThreadSnapshots(), outs);
                 outs.flush();
 
                 return bytes.toByteArray();
@@ -103,22 +117,7 @@ public class BProgramIO {
         try (Context cx = BPjs.enterRhinoContext()) {
             try (BPJSStubInputStream in = newInputStream(new ByteArrayInputStream(bytes))
             ) {
-                Header header = (Header) in.readObject();
-                
-                Map<String, Object> dataStore = (Map<String, Object>) in.readObject();
-                
-                Set<BThreadSyncSnapshot> bthreads = new HashSet<>(header.bthreadCount);
-
-                for (int i = 0; i < header.bthreadCount; i++) {
-                    bthreads.add(readBThreadSnapshot(in, dataStore));
-                }
-
-                List<BEvent> externalEvents = new ArrayList<>(header.externalEventCount);
-                for (int i = 0; i < header.externalEventCount; i++) {
-                    externalEvents.add((BEvent) in.readObject());
-                }
-
-                return new BProgramSyncSnapshot(bprogram, bthreads, dataStore, externalEvents, header.fa);
+                return readSnapshot(in);
             }
         }
     }
@@ -150,6 +149,129 @@ public class BProgramIO {
     }
     
     /**
+     * Captures the current global scope, so that saved data does not have to repeat
+     * it. Call right after {@link BProgram#setup()}; later baselines may save less.
+     * 
+     * @return a baseline, to be passed when saving and when loading.
+     * @throws IOException if the global scope cannot be serialized.
+     * @throws IllegalStateException if the b-program was not set up yet.
+     */
+    public SerializationBaseline captureBaseline() throws IOException {
+        Scriptable globalScope = bprogram.getGlobalScope();
+        if ( globalScope == null ) {
+            throw new IllegalStateException("Cannot capture a baseline before the b-program is set up.");
+        }
+        
+        byte[] original = write( outs -> outs.writeObject(globalScope) );
+        byte[] copied;
+        try {
+            Object copy = read( original, in -> in.readObject() );
+            copied = write( outs -> outs.writeObject(copy) );
+        } catch ( ClassNotFoundException ex ) {
+            throw new IOException("Error copying the global scope: " + ex.getMessage(), ex);
+        }
+        return new SerializationBaseline(original, copied);
+    }
+    
+    /**
+     * Serializes a snapshot as its difference from a baseline.
+     * @param bpss the snapshot
+     * @param baseline needed again for loading.
+     * @return bytes for {@link #deserialize(byte[], SerializationBaseline)}.
+     * @throws IOException if the snapshot cannot be serialized.
+     */
+    public byte[] serialize(BProgramSyncSnapshot bpss, SerializationBaseline baseline) throws IOException {
+        // fixed order, so that similar snapshots have similar bytes
+        List<BThreadSyncSnapshot> bthreads = new ArrayList<>(bpss.getBThreadSnapshots());
+        bthreads.sort( Comparator.comparing(BThreadSyncSnapshot::getName) );
+        Scriptable globalScope = bthreads.isEmpty() ? bprogram.getGlobalScope() 
+                                                    : globalScopeOf(bthreads.get(0).getScope());
+        return baseline.encode( write(outs -> {
+            outs.writeObject(globalScope);
+            writeSnapshot(bpss, bthreads, outs);
+        }));
+    }
+    
+    /**
+     * Reverses {@link #serialize(BProgramSyncSnapshot, SerializationBaseline)}.
+     * @param bytes the serialized snapshot
+     * @param baseline the baseline used for serializing.
+     * @return the snapshot
+     * @throws IOException if the data is damaged.
+     * @throws ClassNotFoundException if a serialized class is missing.
+     * @throws IllegalArgumentException if another baseline was used.
+     */
+    public BProgramSyncSnapshot deserialize(byte[] bytes, SerializationBaseline baseline) throws IOException, ClassNotFoundException {
+        return read( baseline.decode(bytes), in -> {
+            in.readObject(); // global scope
+            return readSnapshot(in);
+        });
+    }
+    
+    /**
+     * Serializes a b-thread as its difference from a baseline.
+     * @param btss the b-thread
+     * @param baseline needed again for loading.
+     * @return bytes for {@link #deserializeBThread(byte[], Map, SerializationBaseline)}.
+     * @throws IOException if the b-thread cannot be serialized.
+     */
+    public byte[] serializeBThread(BThreadSyncSnapshot btss, SerializationBaseline baseline) throws IOException {
+        return baseline.encode( write(outs -> {
+            outs.writeObject(globalScopeOf(btss.getScope()));
+            writeBThreadSnapshot(btss, outs);
+        }));
+    }
+    
+    /**
+     * Reverses {@link #serializeBThread(BThreadSyncSnapshot, SerializationBaseline)}.
+     * @param bytes the serialized b-thread
+     * @param bprogramDataStore the store the b-thread will use.
+     * @param baseline the baseline used for serializing.
+     * @return the b-thread
+     * @throws IOException if the data is damaged.
+     * @throws ClassNotFoundException if a serialized class is missing.
+     * @throws IllegalArgumentException if another baseline was used.
+     */
+    public BThreadSyncSnapshot deserializeBThread(byte[] bytes, Map<String,Object> bprogramDataStore, SerializationBaseline baseline) throws IOException, ClassNotFoundException {
+        return read( baseline.decode(bytes), in -> {
+            in.readObject(); // global scope
+            return readBThreadSnapshot(in, bprogramDataStore);
+        });
+    }
+    
+    /**
+     * Serializes a function as its difference from a baseline, with the current
+     * values of the variables it can access.
+     * @param aFunction the function
+     * @param baseline needed again for loading.
+     * @return bytes for {@link #deserializeFunction(byte[], SerializationBaseline)}.
+     * @throws IOException if the function cannot be serialized.
+     */
+    public byte[] serializeFunction(Function aFunction, SerializationBaseline baseline) throws IOException {
+        return baseline.encode( write(outs -> {
+            outs.writeObject(globalScopeOf(aFunction));
+            outs.writeObject(aFunction);
+        }));
+    }
+    
+    /**
+     * Reverses {@link #serializeFunction(Function, SerializationBaseline)}. The
+     * function gets its own copy of the global scope.
+     * @param bytes the serialized function
+     * @param baseline the baseline used for serializing.
+     * @return the function
+     * @throws IOException if the data is damaged.
+     * @throws ClassNotFoundException if a serialized class is missing.
+     * @throws IllegalArgumentException if another baseline was used.
+     */
+    public Function deserializeFunction(byte[] bytes, SerializationBaseline baseline) throws IOException, ClassNotFoundException {
+        return read( baseline.decode(bytes), in -> {
+            in.readObject(); // global scope
+            return (Function) in.readObject();
+        });
+    }
+    
+    /**
      * Create a properly stubbed output stream.
      * @param downstream The stream to write into.
      * @return A stubbed stream, based on BPjs's registered stub factories.
@@ -167,6 +289,82 @@ public class BProgramIO {
      */
     public BPJSStubInputStream newInputStream(InputStream upstream) throws IOException {
         return new BPJSStubInputStream(upstream, stubbers);
+    }
+    
+    private interface Writing {
+        void writeTo(BPJSStubOutputStream outs) throws IOException;
+    }
+    
+    private interface Reading<T> {
+        T readFrom(BPJSStubInputStream in) throws IOException, ClassNotFoundException;
+    }
+    
+    private void validateNotCopyOnly() {
+        if ( copyOnly ) {
+            throw new IllegalStateException("Instances made for copying cannot use a baseline.");
+        }
+    }
+    
+    private byte[] write(Writing writing) throws IOException {
+        validateNotCopyOnly();
+        try (Context cx = BPjs.enterRhinoContext();
+             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+             BPJSStubOutputStream outs = newOutputStream(bytes)
+        ) {
+            writing.writeTo(outs);
+            outs.flush();
+            return bytes.toByteArray();
+        }
+    }
+    
+    private <T> T read(byte[] bytes, Reading<T> reading) throws IOException, ClassNotFoundException {
+        validateNotCopyOnly();
+        try (Context cx = BPjs.enterRhinoContext();
+             BPJSStubInputStream in = newInputStream(new ByteArrayInputStream(bytes))
+        ) {
+            return reading.readFrom(in);
+        }
+    }
+    
+    /** Copied b-threads have their own global scope, so it is found through the parents. */
+    private static Scriptable globalScopeOf(Scriptable aScope) {
+        Scriptable scope = aScope;
+        while ( scope.getParentScope() != null ) {
+            scope = scope.getParentScope();
+        }
+        return scope;
+    }
+    
+    private void writeSnapshot(BProgramSyncSnapshot bpss, Collection<BThreadSyncSnapshot> bthreads, BPJSStubOutputStream outs) throws IOException {
+        outs.writeObject(new Header(bthreads.size(), bpss.getExternalEvents().size(), bpss.getViolationTag()));
+
+        outs.writeObject(bpss.getDataStore());
+
+        for (BThreadSyncSnapshot bss : bthreads) {
+            writeBThreadSnapshot(bss, outs);
+        }
+
+        for (BEvent ee : bpss.getExternalEvents()) {
+            outs.writeObject(ee);
+        }
+    }
+    
+    private BProgramSyncSnapshot readSnapshot(BPJSStubInputStream in) throws IOException, ClassNotFoundException {
+        Header header = (Header) in.readObject();
+
+        Map<String, Object> dataStore = (Map<String, Object>) in.readObject();
+
+        Set<BThreadSyncSnapshot> bthreads = new HashSet<>(header.bthreadCount);
+        for (int i = 0; i < header.bthreadCount; i++) {
+            bthreads.add(readBThreadSnapshot(in, dataStore));
+        }
+
+        List<BEvent> externalEvents = new ArrayList<>(header.externalEventCount);
+        for (int i = 0; i < header.externalEventCount; i++) {
+            externalEvents.add((BEvent) in.readObject());
+        }
+
+        return new BProgramSyncSnapshot(bprogram, bthreads, dataStore, externalEvents, header.fa);
     }
     
     private void writeBThreadSnapshot(BThreadSyncSnapshot bss, BPJSStubOutputStream outs) throws IOException {

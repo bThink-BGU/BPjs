@@ -68,7 +68,7 @@ public class BPJSStubOutputStream extends ScriptableOutputStream {
             return null;
         }
         SerializationStubber srs = stubbers.get(obj.getClass());
-        return srs == null ? super.replaceObject(obj) : srs.stubFor(obj);
+        return (srs == null || !srs.canStub(obj)) ? super.replaceObject(obj) : srs.stubFor(obj);
     }
     
 }
