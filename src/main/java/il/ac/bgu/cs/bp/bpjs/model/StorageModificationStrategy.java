@@ -70,10 +70,9 @@ public interface StorageModificationStrategy {
      * set shows it as gone at once, and after this method returns, the listeners
      * are informed, its interrupt handler is called with the event, and it is not
      * resumed. The handler uses {@code bp.store} as any interrupt handler does.
-     * Adding to the set throws
-     * {@link UnsupportedOperationException}. The set may only be used during the
-     * call. B-threads registered during the call start in the same step, and see
-     * the returned modifications.
+     * Adding to the set throws {@link UnsupportedOperationException}. The set
+     * may only be used during the call. B-threads registered during the call
+     * start in the same step, and see the returned modifications.
      * <p>
      * The method runs inside an entered Rhino context, so it can run JavaScript.
      * JavaScript that runs during the call cannot use {@code bp.store} of this

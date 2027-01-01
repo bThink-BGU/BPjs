@@ -18,6 +18,7 @@
 * :bug: Equal b-threads that differed only in their changes to `bp.store` are merged once these are applied, as other equal b-threads are.
 * :bug: Verification recognizes repeated states of b-programs that use serializable Java objects without an `equals` method.
 * :bug: Verification recognizes repeated states of b-threads that sync inside `for...in` loops, so it scans fewer states and can finish on cyclic programs. ([#250](https://github.com/bThink-BGU/BPjs/issues/250))
+* :bug: An event that interrupts a b-thread removes it from the b-program also when the hash code of the b-thread has changed since it synchronized, for example when an event set predicate changes the b-thread's data. ([#258](https://github.com/bThink-BGU/BPjs/issues/258))
 * :arrow_up: B-programs with many b-threads that share a name run faster. ([#250](https://github.com/bThink-BGU/BPjs/issues/250))
 
 [Earlier Changes](changelog-2025.md)
