@@ -319,6 +319,196 @@ public class BProgramStoreTest {
         assertEquals( 4, res.getScannedEdgesCount() );
     }
     
+    /** The handler reports, as an external event, the value it reads. */
+    private static final String HANDLER_READS =
+        "bp.store.put('v', 'start');" +
+        "bp.registerBThread('interrupted', function () {" +
+        "  bp.setInterruptHandler(function (e) {" +
+        "    bp.enqueueExternalEvent(bp.Event('handler read ' + bp.store.get('v')));" +
+        "  });" +
+        "  bp.sync({interrupt: bp.Event('x')});" +
+        "});" +
+        "bp.registerBThread('writer', function () {" +
+        "  bp.store.put('v', 'now');" +
+        "  bp.sync({request: bp.Event('x')});" +
+        "  bp.sync({waitFor: bp.eventSets.all});" +
+        "});";
+
+    @Test
+    public void interruptHandlerReadsCurrentStore_run() {
+        assertEquals( List.of("x", "handler read now"), runEventNames(new StringBProgram(HANDLER_READS)) );
+    }
+
+    @Test
+    public void interruptHandlerReadsCurrentStore_dfs() throws Exception {
+        assertEquals( Set.of("x", "handler read now"), verifiedEventNames(new StringBProgram(HANDLER_READS)) );
+    }
+
+    /** The handler also sees what {@code eventSelected} put in the store for the interrupting event. */
+    @Test
+    public void interruptHandlerSeesEventModifications() throws Exception {
+        String code =
+            "bp.registerBThread('interrupted', function () {" +
+            "  bp.setInterruptHandler(function (e) {" +
+            "    bp.enqueueExternalEvent(bp.Event('handler read ' + bp.store.get('last')));" +
+            "  });" +
+            "  bp.sync({interrupt: bp.Event('x')});" +
+            "});" +
+            "bp.registerBThread('requester', function () {" +
+            "  bp.sync({request: bp.Event('x')});" +
+            "  bp.sync({waitFor: bp.eventSets.all});" +
+            "});";
+        BProgram sut = new StringBProgram(code);
+        sut.setStorageModificationStrategy(recordingLastEvent(new AtomicInteger()));
+        assertEquals( List.of("x", "handler read x"), runEventNames(sut) );
+
+        sut = new StringBProgram(code);
+        sut.setStorageModificationStrategy(recordingLastEvent(new AtomicInteger()));
+        assertEquals( Set.of("x", "handler read x"), verifiedEventNames(sut) );
+    }
+
+    /** The reader is resumed by the interrupting event, so it sees the handler's write after its next sync. */
+    private static final String HANDLER_WRITES =
+        "bp.registerBThread('interrupted', function () {" +
+        "  bp.setInterruptHandler(function (e) { bp.store.put('v', 'handler'); });" +
+        "  bp.sync({interrupt: bp.Event('x')});" +
+        "});" +
+        "bp.registerBThread('reader', function () {" +
+        "  bp.sync({request: bp.Event('x')});" +
+        "  bp.sync({request: bp.Event('b-thread read ' + bp.store.get('v'))});" +
+        "  bp.sync({request: bp.Event('then read ' + bp.store.get('v'))});" +
+        "});";
+
+    @Test
+    public void interruptHandlerWritesAreApplied_run() {
+        Set<String> keysSeen = new HashSet<>();
+        BProgram sut = new StringBProgram(HANDLER_WRITES);
+        sut.setStorageModificationStrategy(new StorageModificationStrategy() {
+            @Override
+            public StorageConsolidationResult.Success incomingModifications(StorageConsolidationResult.Success modifications,
+                    BProgramSyncSnapshot bpss, Set<BThreadSyncSnapshot> nextRoundBThreads) {
+                keysSeen.addAll(modifications.updates.keySet());
+                return modifications;
+            }
+        });
+
+        assertEquals( List.of("x", "b-thread read null", "then read handler"), runEventNames(sut) );
+        assertEquals( "the strategy sees the handler's write", Set.of("v"), keysSeen );
+    }
+
+    @Test
+    public void interruptHandlerWritesAreApplied_dfs() throws Exception {
+        verifyTrace( new StringBProgram(HANDLER_WRITES), List.of("x", "b-thread read null", "then read handler") );
+    }
+
+    /** The handler's write is part of the states that follow, and not of the program object. */
+    @Test
+    public void interruptHandlerWriteLeavesProgramObjectStore() throws Exception {
+        BProgram sut = new StringBProgram(HANDLER_WRITES);
+        new BProgramRunner(sut).run();
+        assertEquals( Map.of(), sut.getStore() );
+
+        sut = new StringBProgram(HANDLER_WRITES);
+        new DfsBProgramVerifier().verify(sut);
+        assertEquals( Map.of(), sut.getStore() );
+    }
+
+    /** The handler and a b-thread the event resumed write different values to the same key. */
+    private static final String HANDLER_CONFLICT =
+        "bp.registerBThread('interrupted', function () {" +
+        "  bp.setInterruptHandler(function (e) { bp.store.put('v', 'handler'); });" +
+        "  bp.sync({interrupt: bp.Event('x')});" +
+        "});" +
+        "bp.registerBThread('writer', function () {" +
+        "  bp.sync({request: bp.Event('x')});" +
+        "  bp.store.put('v', 'b-thread');" +
+        "  bp.sync({request: bp.Event('y')});" +
+        "});";
+
+    @Test
+    public void interruptHandlerWriteConflict_run() {
+        AtomicReference<SafetyViolationTag> violation = new AtomicReference<>();
+        BProgramRunner rnr = new BProgramRunner(new StringBProgram(HANDLER_CONFLICT));
+        rnr.addListener( new BProgramRunnerListenerAdapter() {
+            @Override
+            public void assertionFailed(BProgram bp, SafetyViolationTag theFailedAssertion) {
+                violation.set(theFailedAssertion);
+            }
+        });
+        rnr.run();
+
+        assertTrue( violation.get() instanceof StorageConflictViolation );
+        assertEquals( Set.of("v"), ((StorageConflictViolation) violation.get()).getConflict().conflicts.keySet() );
+    }
+
+    @Test
+    public void interruptHandlerWriteConflict_dfs() throws Exception {
+        VerificationResult res = new DfsBProgramVerifier().verify(new StringBProgram(HANDLER_CONFLICT));
+
+        assertTrue( res.isViolationFound() );
+        DetectedSafetyViolation dsv = (DetectedSafetyViolation) res.getViolation().get();
+        StorageConflictViolation scv = (StorageConflictViolation) dsv.getDetectedViolation();
+        assertEquals( Set.of("v"), scv.getConflict().conflicts.keySet() );
+    }
+
+    /** One event interrupts two b-threads, and each handler writes its own key. */
+    @Test
+    public void twoInterruptHandlersWrite() throws Exception {
+        String code =
+            "['h1', 'h2'].forEach(function (name) { bp.registerBThread(name, function () {" +
+            "  bp.setInterruptHandler(function (e) { bp.store.put(name, 'by ' + name); });" +
+            "  bp.sync({interrupt: bp.Event('x')});" +
+            "}); });" +
+            readerAfterXY("bp.store.get('h1') + ', ' + bp.store.get('h2')");
+        assertEquals( List.of("x", "y", "read by h1, by h2"), runEventNames(new StringBProgram(code)) );
+        verifyTrace( new StringBProgram(code), List.of("x", "y", "read by h1, by h2") );
+    }
+
+    /** As above, but the two b-threads have the same name and write the same value. */
+    @Test
+    public void twoInterruptHandlersOfSameNameWriteSameValue() throws Exception {
+        String code =
+            "[1, 2].forEach(function (id) { bp.registerBThread('interrupted', function () {" +
+            "  bp.setInterruptHandler(function (e) { bp.store.put('v', 'handler'); });" +
+            "  bp.sync({interrupt: bp.Event('x')}, id);" + // the sync data keeps the b-threads different
+            "}); });" +
+            readerAfterXY("bp.store.get('v')");
+        assertEquals( List.of("x", "y", "read handler"), runEventNames(new StringBProgram(code)) );
+        verifyTrace( new StringBProgram(code), List.of("x", "y", "read handler") );
+    }
+
+    /** A b-thread that requests {@code x} and {@code y}, and then an event named by the value of {@code expression}. */
+    private static String readerAfterXY(String expression) {
+        return "bp.registerBThread('reader', function () {" +
+               "  bp.sync({request: bp.Event('x')});" +
+               "  bp.sync({request: bp.Event('y')});" +
+               "  bp.sync({request: bp.Event('read ' + " + expression + ")});" +
+               "});";
+    }
+
+    /** Runs {@code sut}, and returns the names of the selected events. */
+    private static List<String> runEventNames(BProgram sut) {
+        BProgramRunner rnr = new BProgramRunner(sut);
+        var evtListener = rnr.addListener(new InMemoryEventLoggingListener());
+        rnr.run();
+        return evtListener.eventNames();
+    }
+
+    /**
+     * Verifies {@code sut}, and returns the names of the events on its traces. A trace
+     * cannot be expected here: verification does not remove a selected external event from the queue.
+     */
+    private static Set<String> verifiedEventNames(BProgram sut) throws Exception {
+        Set<String> names = new HashSet<>();
+        DfsBProgramVerifier vfr = new DfsBProgramVerifier();
+        vfr.addInspection( ExecutionTraceInspection.named("names", (t) -> {
+            names.addAll(traceEventNames(t));
+            return Optional.empty();
+        }));
+        assertFalse( vfr.verify(sut).isViolationFound() );
+        return names;
+    }
+
     /** Puts the name of each selected event in the store, under {@code last}. */
     private static StorageModificationStrategy recordingLastEvent(AtomicInteger calls) {
         return new StorageModificationStrategy() {

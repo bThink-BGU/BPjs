@@ -5,6 +5,7 @@ import il.ac.bgu.cs.bp.bpjs.bprogramio.BProgramIO;
 import il.ac.bgu.cs.bp.bpjs.bprogramio.log.BpLog;
 import il.ac.bgu.cs.bp.bpjs.exceptions.BPjsException;
 import il.ac.bgu.cs.bp.bpjs.exceptions.BPjsRuntimeException;
+import il.ac.bgu.cs.bp.bpjs.execution.jsproxy.BProgramJsProxy;
 import il.ac.bgu.cs.bp.bpjs.execution.jsproxy.MapProxy;
 import il.ac.bgu.cs.bp.bpjs.execution.tasks.ResumeBThread;
 import il.ac.bgu.cs.bp.bpjs.execution.tasks.StartBThread;
@@ -153,8 +154,9 @@ public class BProgramSyncSnapshot {
         Set<BThreadSyncSnapshot> resumingThisRound = new HashSet<>(threadSnapshots.size());
         Set<BThreadSyncSnapshot> sleepingThisRound = new HashSet<>(threadSnapshots.size());
         List<BEvent> nextExternalEvents = new ArrayList<>(getExternalEvents());
+        List<BThreadSyncSnapshot> interruptHandlerChanges;
         try (Context ctxt = BPjs.enterRhinoContext()) {
-            handleInterrupts(anEvent, listeners, bprog, ctxt);
+            interruptHandlerChanges = handleInterrupts(anEvent, listeners, bprog, ctxt);
             nextExternalEvents.addAll(bprog.drainEnqueuedExternalEvents());
             
             // Split threads to those that advance this round and those that sleep.
@@ -215,6 +217,9 @@ public class BProgramSyncSnapshot {
         // carry over BThreads that did not advance this round to next round.
         nextRound.addAll(sleepingThisRound);
 
+        // store changes of interrupt handlers are consolidated with those of the b-threads.
+        nextRound.addAll(interruptHandlerChanges);
+
         return createNextSnapshot(nextRound, nextExternalEvents, sms);
     }
     
@@ -252,7 +257,13 @@ public class BProgramSyncSnapshot {
         }
     }
     
-    private void handleInterrupts(BEvent anEvent, Iterable<BProgramRunnerListener> listeners, BProgram bprog, Context ctxt) {
+    /**
+     * Removes the b-threads that {@code anEvent} interrupts, and calls their interrupt handlers.
+     * A handler is not run as a b-thread, but {@code bp.store} works in it as in one.
+     * @return For each handler that changed the store, a b-thread snapshot that holds only these changes.
+     */
+    private List<BThreadSyncSnapshot> handleInterrupts(BEvent anEvent, Iterable<BProgramRunnerListener> listeners, BProgram bprog, Context ctxt) {
+        List<BThreadSyncSnapshot> storeChanges = new ArrayList<>();
         Set<BThreadSyncSnapshot> interrupted = threadSnapshots.stream()
                 .filter(bt -> bt.getSyncStatement().getInterrupt().contains(anEvent))
                 .collect(toSet());
@@ -263,6 +274,7 @@ public class BProgramSyncSnapshot {
                 bt.getInterrupt()
                         .ifPresent( func -> {
                             final Scriptable scope = bt.getScope();
+                            BProgramJsProxy.setCurrentStore(this);
                             try {
                                 ctxt.callFunctionWithContinuations(func, scope, new Object[]{anEvent});
                             } catch ( BPjsRuntimeException e) {
@@ -272,10 +284,17 @@ public class BProgramSyncSnapshot {
                                     BPjsRuntimeException e = (BPjsRuntimeException) wpe.getWrappedException();
                                     listeners.forEach( l -> l.error(bprog, e));
                                 }
+                            } finally {
+                                MapProxy<String,Object> changes = BProgramJsProxy.getCurrentChanges();
+                                BProgramJsProxy.clearCurrentBThread();
+                                if ( ! changes.getModifications().isEmpty() ) {
+                                    storeChanges.add(new BThreadSyncSnapshot(bt.getName(), null, null, null, null, null, changes));
+                                }
                             }
                         });
             });
         }
+        return storeChanges;
     }
 
     public List<BEvent> getExternalEvents() {

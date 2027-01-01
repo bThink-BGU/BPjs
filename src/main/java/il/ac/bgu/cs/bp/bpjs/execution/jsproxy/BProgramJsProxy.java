@@ -60,6 +60,14 @@ public class BProgramJsProxy extends SyncStatementBuilder
         CURRENT_BTHREAD.set(new BThreadData(btss, new MapProxy(bpss.getDataStore())));
     }
 
+    /**
+     * For code that runs outside of a b-thread, such as an interrupt handler:
+     * {@code bp.store} reads the store of {@code bpss}, and collects changes to it.
+     */
+    public static void setCurrentStore(BProgramSyncSnapshot bpss) {
+        CURRENT_BTHREAD.set(new BThreadData(null, new MapProxy(bpss.getDataStore())));
+    }
+
     public static void clearCurrentBThread() {
         CURRENT_BTHREAD.remove();
     }
@@ -291,7 +299,7 @@ public class BProgramJsProxy extends SyncStatementBuilder
     @Override
     protected void synchronizationPoint(NativeObject jsRWB, Boolean hot, Object data) {
         
-        if ( CURRENT_BTHREAD.get() == null ) {
+        if ( CURRENT_BTHREAD.get() == null || CURRENT_BTHREAD.get().snapshot == null ) {
             throw new BPjsSyncOutsideBThreadException("Calling bp.sync outside of a b-thread is forbidden");
         }
         
