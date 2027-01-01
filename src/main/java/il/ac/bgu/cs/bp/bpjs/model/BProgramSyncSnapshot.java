@@ -341,8 +341,14 @@ public class BProgramSyncSnapshot {
                             } catch ( BPjsRuntimeException e) {
                                 listeners.forEach( l -> l.error(bprog, e));
                             } catch ( WrappedException wpe ) {
-                                if ( wpe.getWrappedException() instanceof BPjsRuntimeException ) {
-                                    BPjsRuntimeException e = (BPjsRuntimeException) wpe.getWrappedException();
+                                Throwable cause = wpe.getWrappedException();
+                                if ( cause instanceof FailedAssertionException ) {
+                                    FailedAssertionViolation fa = new FailedAssertionViolation(cause.getMessage(), bt.getName());
+                                    fa.setScriptStack(wpe.getScriptStack());
+                                    violationTag.compareAndSet(null, fa);
+                                } else {
+                                    BPjsRuntimeException e = (cause instanceof BPjsRuntimeException) ? (BPjsRuntimeException) cause
+                                        : new BPjsRuntimeException("JavaScript Error: " + wpe.getMessage(), wpe);
                                     listeners.forEach( l -> l.error(bprog, e));
                                 }
                             } catch ( RhinoException re ) {
@@ -496,7 +502,7 @@ public class BProgramSyncSnapshot {
         List<BThreadSyncSnapshot> results = exSvc.invokeAll(tasks).stream().map(f -> safeGet(f)).collect(toList());
         for ( int i = 0; i < tasks.size(); i++ ) {
             BThreadSyncSnapshot result = results.get(i);
-            if ( result == null || !result.canContinue() ) {
+            if ( (result == null || !result.canContinue()) && !tasks.get(i).hasFailedAssertion() ) {
                 BThreadSyncSnapshot done = tasks.get(i).getBThread();
                 listeners.forEach( l -> l.bthreadDone(bprog, done) );
             }

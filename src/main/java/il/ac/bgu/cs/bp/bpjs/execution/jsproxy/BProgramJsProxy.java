@@ -268,6 +268,9 @@ public class BProgramJsProxy extends SyncStatementBuilder
     }
 
     public void fork() throws ContinuationPending {
+        if ( CURRENT_BTHREAD.get() == null || CURRENT_BTHREAD.get().snapshot == null ) {
+            throw new BPjsOutsideOfBThreadException("Calling bp.fork outside of a b-thread is forbidden");
+        }
         ContinuationPending capturedContinuation = Context.getCurrentContext().captureContinuation();
         capturedContinuation.setApplicationState(new ForkStatement(capturedContinuation.getContinuation()));
         throw capturedContinuation;

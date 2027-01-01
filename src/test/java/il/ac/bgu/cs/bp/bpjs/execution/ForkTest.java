@@ -83,4 +83,5 @@ public class ForkTest {
         assertEquals(List.of(), errors);
         assertEquals(2, eventLogger.getEvents().size());
         assertEquals(Set.of("parent d", "child d"), Set.copyOf(eventLogger.eventNames()));
-    }}
+    }
+}

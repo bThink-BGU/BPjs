@@ -44,6 +44,7 @@ public abstract class BPEngineTask implements Callable<BThreadSyncSnapshot>{
     protected final BThreadSyncSnapshot btss;
     protected final BProgramSyncSnapshot bpss;
     protected final Listener listener;
+    private volatile boolean failedAssertion;
 
     BPEngineTask(BProgramSyncSnapshot aBpss, BThreadSyncSnapshot aBtss, Listener aListener) {
         bpss = aBpss;
@@ -54,6 +55,11 @@ public abstract class BPEngineTask implements Callable<BThreadSyncSnapshot>{
     /** @return The b-thread this task runs. */
     public BThreadSyncSnapshot getBThread() {
         return btss;
+    }
+
+    /** @return {@code true} iff the b-thread failed an assertion while this task ran it. */
+    public boolean hasFailedAssertion() {
+        return failedAssertion;
     }
 
     abstract void callImpl(Context jsContext);
@@ -178,6 +184,7 @@ public abstract class BPEngineTask implements Callable<BThreadSyncSnapshot>{
             FailedAssertionViolation fa = new FailedAssertionViolation( fae.getMessage(), btss.getName() );
             fa.setScriptStack(wfae.getScriptStack());
             
+            failedAssertion = true;
             listener.assertionFailed( fa );
             return null;
             

@@ -65,6 +65,19 @@ public class BThreadDoneTest {
             "bp.registerBThread('requester', function () { bp.sync({request: bp.Event('a')}); });") );
     }
 
+    /** A b-thread that fails an assertion did not run to completion. */
+    @Test
+    public void notWhenAnAssertionFails_beforeItsFirstSync() {
+        assertEquals( List.of(), doneBThreads(
+            "bp.registerBThread('t', function () { bp.ASSERT(false, 'boom'); });") );
+    }
+
+    @Test
+    public void notWhenAnAssertionFails_afterASync() {
+        assertEquals( List.of(), doneBThreads(
+            "bp.registerBThread('t', function () { bp.sync({request: bp.Event('a')}); bp.ASSERT(false, 'boom'); });") );
+    }
+
     /** Runs {@code code}, and returns the sorted names of the b-threads reported as done. */
     private static List<String> doneBThreads(String code) {
         List<String> done = Collections.synchronizedList(new ArrayList<>());
