@@ -319,29 +319,28 @@ public class BProgramStoreTest {
         assertEquals( 4, res.getScannedEdgesCount() );
     }
     
-    /** The handler reports, as an external event, the value it reads. */
+    /** The handler copies the value it reads to {@code seen}, and the writer reports it after its next sync. */
     private static final String HANDLER_READS =
         "bp.store.put('v', 'start');" +
         "bp.registerBThread('interrupted', function () {" +
-        "  bp.setInterruptHandler(function (e) {" +
-        "    bp.enqueueExternalEvent(bp.Event('handler read ' + bp.store.get('v')));" +
-        "  });" +
+        "  bp.setInterruptHandler(function (e) { bp.store.put('seen', bp.store.get('v')); });" +
         "  bp.sync({interrupt: bp.Event('x')});" +
         "});" +
         "bp.registerBThread('writer', function () {" +
         "  bp.store.put('v', 'now');" +
         "  bp.sync({request: bp.Event('x')});" +
-        "  bp.sync({waitFor: bp.eventSets.all});" +
+        "  bp.sync({request: bp.Event('y')});" +
+        "  bp.sync({request: bp.Event('handler read ' + bp.store.get('seen'))});" +
         "});";
 
     @Test
     public void interruptHandlerReadsCurrentStore_run() {
-        assertEquals( List.of("x", "handler read now"), runEventNames(new StringBProgram(HANDLER_READS)) );
+        assertEquals( List.of("x", "y", "handler read now"), runEventNames(new StringBProgram(HANDLER_READS)) );
     }
 
     @Test
     public void interruptHandlerReadsCurrentStore_dfs() throws Exception {
-        assertEquals( Set.of("x", "handler read now"), verifiedEventNames(new StringBProgram(HANDLER_READS)) );
+        verifyTrace(new StringBProgram(HANDLER_READS), List.of("x", "y", "handler read now"));
     }
 
     /** The handler also sees what {@code eventSelected} put in the store for the interrupting event. */
@@ -349,22 +348,21 @@ public class BProgramStoreTest {
     public void interruptHandlerSeesEventModifications() throws Exception {
         String code =
             "bp.registerBThread('interrupted', function () {" +
-            "  bp.setInterruptHandler(function (e) {" +
-            "    bp.enqueueExternalEvent(bp.Event('handler read ' + bp.store.get('last')));" +
-            "  });" +
+            "  bp.setInterruptHandler(function (e) { bp.store.put('seen', bp.store.get('last')); });" +
             "  bp.sync({interrupt: bp.Event('x')});" +
             "});" +
             "bp.registerBThread('requester', function () {" +
             "  bp.sync({request: bp.Event('x')});" +
-            "  bp.sync({waitFor: bp.eventSets.all});" +
+            "  bp.sync({request: bp.Event('y')});" +
+            "  bp.sync({request: bp.Event('handler read ' + bp.store.get('seen'))});" +
             "});";
         BProgram sut = new StringBProgram(code);
         sut.setStorageModificationStrategy(recordingLastEvent(new AtomicInteger()));
-        assertEquals( List.of("x", "handler read x"), runEventNames(sut) );
+        assertEquals( List.of("x", "y", "handler read x"), runEventNames(sut) );
 
         sut = new StringBProgram(code);
         sut.setStorageModificationStrategy(recordingLastEvent(new AtomicInteger()));
-        assertEquals( Set.of("x", "handler read x"), verifiedEventNames(sut) );
+        verifyTrace(sut, List.of("x", "y", "handler read x"));
     }
 
     /** The reader is resumed by the interrupting event, so it sees the handler's write after its next sync. */
@@ -492,21 +490,6 @@ public class BProgramStoreTest {
         var evtListener = rnr.addListener(new InMemoryEventLoggingListener());
         rnr.run();
         return evtListener.eventNames();
-    }
-
-    /**
-     * Verifies {@code sut}, and returns the names of the events on its traces. A trace
-     * cannot be expected here: verification does not remove a selected external event from the queue.
-     */
-    private static Set<String> verifiedEventNames(BProgram sut) throws Exception {
-        Set<String> names = new HashSet<>();
-        DfsBProgramVerifier vfr = new DfsBProgramVerifier();
-        vfr.addInspection( ExecutionTraceInspection.named("names", (t) -> {
-            names.addAll(traceEventNames(t));
-            return Optional.empty();
-        }));
-        assertFalse( vfr.verify(sut).isViolationFound() );
-        return names;
     }
 
     /** Puts the name of each selected event in the store, under {@code last}. */
