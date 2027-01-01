@@ -345,6 +345,9 @@ public class BProgramSyncSnapshot {
                                     BPjsRuntimeException e = (BPjsRuntimeException) wpe.getWrappedException();
                                     listeners.forEach( l -> l.error(bprog, e));
                                 }
+                            } catch ( RhinoException re ) {
+                                BPjsRuntimeException e = new BPjsRuntimeException("JavaScript Error: " + re.getMessage(), re);
+                                listeners.forEach( l -> l.error(bprog, e));
                             } finally {
                                 MapProxy<String,Object> changes = BProgramJsProxy.getCurrentChanges();
                                 BProgramJsProxy.clearCurrentBThread();

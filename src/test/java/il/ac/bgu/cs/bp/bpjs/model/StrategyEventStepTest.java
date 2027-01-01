@@ -597,6 +597,39 @@ public class StrategyEventStepTest {
         assertEquals(fresh, cached);
     }
 
+    /** A JavaScript error of a removed b-thread's handler is reported, and the run goes on. */
+    @Test
+    public void javaScriptErrorInHandlerOfRemovedBThread_run() {
+        BProgram sut = new StringBProgram(FAILING_HANDLER);
+        sut.setStorageModificationStrategy(removeVictim(false));
+        BProgramRunner rnr = new BProgramRunner(sut);
+        var events = rnr.addListener(new InMemoryEventLoggingListener());
+        List<Exception> errors = recordErrors(rnr);
+        rnr.run();
+
+        assertEquals(List.of("go", "after"), events.eventNames());
+        assertEquals(1, errors.size());
+        assertTrue(errors.get(0).getMessage(), errors.get(0).getMessage().startsWith("JavaScript Error: "));
+    }
+
+    @Test
+    public void javaScriptErrorInHandlerOfRemovedBThread_dfs() throws Exception {
+        BProgram sut = new StringBProgram(FAILING_HANDLER);
+        sut.setStorageModificationStrategy(removeVictim(false));
+        VerificationResult res = new DfsBProgramVerifier().verify(sut);
+
+        assertTrue(res.isViolationFound());
+        String message = ((JsErrorViolation) res.getViolation().get()).getThrownException().getMessage();
+        assertTrue(message, message.startsWith("JavaScript Error: "));
+    }
+
+    private static final String FAILING_HANDLER =
+        MAIN +
+        "bp.registerBThread('victim', function () {" +
+        "  bp.setInterruptHandler(function (e) { var o = null; o.x(); });" +
+        "  bp.sync({waitFor: bp.Event('x')});" +
+        "});";
+
     /////////////////////////
     // Utilities
 
