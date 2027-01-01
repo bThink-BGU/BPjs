@@ -1,5 +1,6 @@
 package il.ac.bgu.cs.bp.bpjs.model;
 
+import il.ac.bgu.cs.bp.bpjs.BPjs;
 import il.ac.bgu.cs.bp.bpjs.bprogramio.ContinuationComparator;
 import il.ac.bgu.cs.bp.bpjs.execution.jsproxy.MapProxy;
 import il.ac.bgu.cs.bp.bpjs.internal.ScriptableUtils;
@@ -13,6 +14,8 @@ import org.mozilla.javascript.NativeContinuation;
 import org.mozilla.javascript.Scriptable;
 
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The state of a BThread at {@code bsync}.
@@ -21,6 +24,10 @@ import java.util.Objects;
  * @author Michael
  */
 public class BThreadSyncSnapshot implements Serializable {
+
+    /** The warnings that {@link #warnOnce} already logged. */
+    private static final Set<String> WARNED = ConcurrentHashMap.newKeySet();
+    private static final int MAX_WARNINGS = 100;
 
     /**
      * Name of the BThread described
@@ -216,12 +223,26 @@ public class BThreadSyncSnapshot implements Serializable {
                 if (StructuralComparator.areEqual(continuation, other.getContinuation())) return true;
             } catch (RuntimeException e) {
                 // Some objects cannot be compared by structure. Try the serialized form.
+                warnOnce("Cannot compare the states of b-thread {0} by structure, so their serialized forms are compared. Cause: {1}", e);
             }
             try {
+                // The structural comparison may miss equal states, so we also compare the serialized forms.
                 return ContinuationComparator.areEqual(continuation, other.getContinuation());
             } catch (java.io.IOException | RuntimeException e) {
-                return false; // Cannot be serialized, so we can't tell. Don't merge.
+                warnOnce("Cannot compare the states of b-thread {0}, so they count as different. Cause: {1}", e);
+                return false; // We can't tell. Don't merge.
             }
+        }
+    }
+
+    /**
+     * Logs a warning about this b-thread, once per message, b-thread name and exception type:
+     * verification compares b-threads many times.
+     * @param message gets the b-thread name as <code>{0}</code>, and {@code e} as <code>{1}</code>.
+     */
+    private void warnOnce(String message, Exception e) {
+        if ( WARNED.size() < MAX_WARNINGS && WARNED.add(message + "/" + name + "/" + e.getClass().getName()) ) {
+            BPjs.log().warn(message, name, e);
         }
     }
 
