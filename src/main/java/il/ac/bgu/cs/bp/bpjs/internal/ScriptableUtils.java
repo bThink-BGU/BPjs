@@ -32,6 +32,7 @@ import static java.util.stream.Collectors.joining;
 import java.util.stream.IntStream;
 
 import org.mozilla.javascript.*;
+import org.mozilla.javascript.Hashtable;
 
 /**
  * Some methods to make working with {@link Scriptable} easier.
@@ -52,6 +53,38 @@ public class ScriptableUtils {
         return stringify(aScope);
     }
     
+    /**
+     * Repairs a {@code Set} or a {@code Map} that was just deserialized. Rhino saves the
+     * identity hash codes of its keys, so without this, objects used as keys are not found.
+     *
+     * @param setOrMap a {@link NativeSet} or a {@link org.mozilla.javascript.NativeMap}.
+     */
+    public static void rehash( ScriptableObject setOrMap ) {
+        Hashtable table = (Hashtable) StructuralComparator.read(
+            StructuralComparator.field(setOrMap.getClass(), "entries"), setOrMap);
+        List<Object[]> items = new ArrayList<>();
+        table.forEach( e -> items.add(new Object[]{e.key(), e.value()}) );
+        table.clear();
+        items.forEach( i -> table.put(i[0], i[1]) );
+    }
+
+    /** @return {@code true} iff {@code o} was created using {@code new String(...)}. */
+    public static boolean isStringObject( Object o ) {
+        return o != null && o.getClass().getName().equals("org.mozilla.javascript.NativeString");
+    }
+
+    /**
+     * Repairs a {@code String} object that was just deserialized. Rhino does not save its {@code length}.
+     *
+     * @param stringObject an object for which {@link #isStringObject(Object)} is {@code true}.
+     */
+    public static void restoreLength( ScriptableObject stringObject ) {
+        CharSequence value = (CharSequence) StructuralComparator.read(
+            StructuralComparator.field(stringObject.getClass(), "string"), stringObject);
+        stringObject.defineProperty("length", value::length, null,
+            ScriptableObject.DONTENUM | ScriptableObject.READONLY | ScriptableObject.PERMANENT);
+    }
+
     /**
      * Deep-compare of {@code o1} and {@code o2}. Recurses down these objects,
      * when needed.
@@ -109,7 +142,8 @@ public class ScriptableUtils {
         Set<Object> o2Ids = new HashSet<>(Arrays.asList(o2.getIds()));
         
         return o1Ids.equals(o2Ids) &&
-                o1Ids.stream().allMatch(id -> jsEquals(o1.get(id), o2.get(id)));
+                o1Ids.stream().allMatch(id -> jsEquals(o1.get(id), o2.get(id))) &&
+                jsListEquals(StructuralComparator.privateContents(o1), StructuralComparator.privateContents(o2));
     }
     
     /**

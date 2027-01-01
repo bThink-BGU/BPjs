@@ -42,6 +42,13 @@ import java.util.Set;
  */
 public class BPJSStubOutputStream extends ScriptableOutputStream {
 
+    /** Standard constructors written by name, in addition to those listed by Rhino. */
+    private static final String[] SHARED_OBJECTS = {
+        "Map", "Set", "WeakMap", "WeakSet", "Boolean", "Symbol", "Promise", "ArrayBuffer", "DataView",
+        "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array",
+        "Int32Array", "Uint32Array", "Float32Array", "Float64Array"
+    };
+
     private final Map<Class, SerializationStubber> stubbers = new HashMap<>();
     
     /**
@@ -52,6 +59,11 @@ public class BPJSStubOutputStream extends ScriptableOutputStream {
      */
     public BPJSStubOutputStream(OutputStream out, Set<SerializationStubber> someStubbers) throws IOException {
         super(out, BPjs.getBPjsScope());
+        // Rhino does not know these, and would write damaged copies of their prototypes.
+        for ( String name : SHARED_OBJECTS ) {
+            addExcludedName(name);
+            addExcludedName(name + ".prototype");
+        }
         for ( var stb : someStubbers ) {
             for ( var clz : stb.getClasses() ) {
                 if ( stubbers.containsKey(clz) ) {
@@ -68,7 +80,11 @@ public class BPJSStubOutputStream extends ScriptableOutputStream {
             return null;
         }
         SerializationStubber srs = stubbers.get(obj.getClass());
-        return srs == null ? super.replaceObject(obj) : srs.stubFor(obj);
+        if (srs != null) return srs.stubFor(obj);
+        Object replacement = super.replaceObject(obj);
+        if (replacement != obj) return replacement;
+        BuiltInFunctions.Reference reference = BuiltInFunctions.referenceTo(obj);
+        return reference == null ? obj : reference;
     }
     
 }

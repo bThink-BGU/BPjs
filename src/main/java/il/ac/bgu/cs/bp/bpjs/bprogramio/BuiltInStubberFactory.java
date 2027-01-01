@@ -27,12 +27,10 @@ import il.ac.bgu.cs.bp.bpjs.BPjs;
 import il.ac.bgu.cs.bp.bpjs.execution.jsproxy.BProgramJsProxy;
 import il.ac.bgu.cs.bp.bpjs.execution.jsproxy.EventSetsJsProxy;
 import il.ac.bgu.cs.bp.bpjs.model.BProgram;
-import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import org.mozilla.javascript.Context;
-import org.mozilla.javascript.NativeSet;
 import org.mozilla.javascript.Scriptable;
 import org.mozilla.javascript.ScriptRuntime;
 
@@ -82,7 +80,7 @@ class BuiltInStubber implements SerializationStubber {
 
     @Override
     public Set<Class> getClasses() {
-        return Set.of( BProgramJsProxy.class, EventSetsJsProxy.class, Optional.class, NativeSet.class, RECOMPILED_CLASS );
+        return Set.of( BProgramJsProxy.class, EventSetsJsProxy.class, Optional.class, RECOMPILED_CLASS );
     }
 
     @Override
@@ -92,9 +90,6 @@ class BuiltInStubber implements SerializationStubber {
         if ( in instanceof Optional ) {
             Optional opt = (Optional) in;
             return (StreamObjectStub)opt.map( v -> new OptionalStub(v) ).orElse(OptionalStub.EMPTY);
-        }
-        if ( in instanceof NativeSet ) {
-            return NativeSetStub.forSet((NativeSet) in);
         }
         if ( RECOMPILED_CLASS.isInstance(in) ) {
             return RegExpStub.forCompiled(in);
@@ -144,22 +139,11 @@ class BuiltInStubber implements SerializationStubber {
         }
     }
     
+    /** Not written anymore. Kept for reading data saved by previous versions. */
     static class NativeSetStub extends StreamObjectStub implements java.io.Serializable {
-        
-        
-        public static NativeSetStub forSet(NativeSet toStub) {
 
-            String code = "ns.forEach(e=>javaSet.add(e))";
-            Set<?> javaSet = new HashSet<>();
-            try ( Context cx = BPjs.enterRhinoContext()) {
-                Scriptable tlScope = BPjs.makeBPjsSubScope();
-                tlScope.put("ns", tlScope, toStub);
-                tlScope.put("javaSet", tlScope, javaSet);
-                cx.evaluateString(tlScope, code, "", 1, null);
-            }
-            return new NativeSetStub(javaSet);
-        }
-        
+        private static final long serialVersionUID = 5752375498956549553L;
+
         public NativeSetStub(Set<?> javaSet) {
             super("built-in", javaSet);
         }

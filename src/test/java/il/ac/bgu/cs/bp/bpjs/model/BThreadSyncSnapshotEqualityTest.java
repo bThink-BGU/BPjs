@@ -4,6 +4,8 @@ import il.ac.bgu.cs.bp.bpjs.BPjs;
 import il.ac.bgu.cs.bp.bpjs.analysis.DfsBProgramVerifier;
 import il.ac.bgu.cs.bp.bpjs.analysis.VerificationResult;
 import il.ac.bgu.cs.bp.bpjs.bprogramio.BProgramSyncSnapshotCloner;
+import il.ac.bgu.cs.bp.bpjs.bprogramio.log.BpListLog;
+import il.ac.bgu.cs.bp.bpjs.bprogramio.log.BpLog;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -12,6 +14,7 @@ import org.junit.Test;
 import static il.ac.bgu.cs.bp.bpjs.model.StorageModificationStrategy.PASSTHROUGH;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Equality of b-threads that Rhino's comparison cannot match, as they are paused
@@ -79,6 +82,65 @@ public class BThreadSyncSnapshotEqualityTest {
     @Test
     public void globalObjectAndItsCopyAreUnequal() throws Exception {
         assertUnequal( pairFrom(LOOP + "var g = {n:0}; loop(g); loop({n:0});") );
+    }
+
+    /** Cannot be serialized. */
+    public static class Unserializable {
+        public final int value;
+
+        public Unserializable(int aValue) {
+            value = aValue;
+        }
+    }
+
+    /** B-threads that cannot be compared are unequal, and a warning says so, once. */
+    @Test
+    public void uncomparableBThreadsAreUnequal_withOneWarning() throws Exception {
+        BpLog previous = BPjs.log();
+        BpListLog log = BPjs.setLogger(new BpListLog());
+        try {
+            String src = "bp.registerBThread('uncomparable', function() {\n"
+                       + "  var mine = o; bp.sync({request: bp.Event('x')}); mine.hashCode();\n"
+                       + "});";
+            BProgram one = new StringBProgram(src);
+            one.putInGlobalScope("o", new Unserializable(1));
+            BProgram two = new StringBProgram(src);
+            two.putInGlobalScope("o", new Unserializable(2));
+
+            assertUnequal( List.of(onlyBThread(start(one)), onlyBThread(start(two))) );
+            assertEquals(log.getWarn().toString(), 1, log.getWarn().size());
+            assertTrue(log.getWarn().get(0), log.getWarn().get(0).contains("uncomparable"));
+            assertTrue(log.getWarn().get(0), log.getWarn().get(0).contains("NotSerializableException"));
+        } finally {
+            BPjs.setLogger(previous);
+        }
+    }
+
+    /** When b-threads cannot be compared by structure, a warning says so, once. */
+    @Test
+    public void failedStructuralComparison_givesOneWarning() throws Exception {
+        BpLog previous = BPjs.log();
+        BpListLog log = BPjs.setLogger(new BpListLog());
+        try {
+            // Symbols are matched by name, so two properties whose symbols share a name cannot be matched.
+            List<BThreadSyncSnapshot> pair = pairFrom(
+                "function make(i) { bp.registerBThread('s' + i, function() {\n"
+              + "  var o = {}; o[Symbol('k')] = 1; o[Symbol('k')] = 2;\n"
+              + "  bp.sync({request: bp.Event('x')}); o.toString();\n"
+              + "}); }\n"
+              + "make(0); make(1);");
+            pair.forEach( bt -> bt.setName("twoSymbols") );
+            pair.get(0).equals(pair.get(1));
+            pair.get(1).equals(pair.get(0));
+
+            List<String> warnings = new ArrayList<>(log.getWarn());
+            warnings.removeIf( w -> !w.contains("by structure") );
+            assertEquals(log.getWarn().toString(), 1, warnings.size());
+            assertTrue(warnings.get(0), warnings.get(0).contains("twoSymbols"));
+            assertTrue(warnings.get(0), warnings.get(0).contains("Symbols share a name"));
+        } finally {
+            BPjs.setLogger(previous);
+        }
     }
 
     private static void assertEqualWithSameHash(List<BThreadSyncSnapshot> pair) {

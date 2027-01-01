@@ -229,6 +229,7 @@ public class BProgramSyncSnapshot {
             }
             Map<String, Object> updatedStore = success.apply(dataStore);
             nextRound.forEach( ts -> ts.clearStorageModifications() ); // changes were applied, so can be reset.
+            nextRound = new HashSet<>(nextRound); // b-threads may have become equal.
             return new BProgramSyncSnapshot(bprog, nextRound, updatedStore, nextExternalEvents, violationTag.get());
             
         } else {
