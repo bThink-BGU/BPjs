@@ -74,7 +74,12 @@ public class BPjsRhinoContextFactory extends ContextFactory {
  */
 class BPjsWrapFactory extends WrapFactory {
     
-    static final BPjsWrapFactory INSTANCE = new BPjsWrapFactory();
+    static final BPjsWrapFactory INSTANCE;
+    
+    static {
+        INSTANCE = new BPjsWrapFactory();
+        INSTANCE.setJavaPrimitiveWrap(false);
+    }
     
     @Override
     public Object wrap(Context cx, Scriptable scope, Object obj, Class<?> staticType) {
