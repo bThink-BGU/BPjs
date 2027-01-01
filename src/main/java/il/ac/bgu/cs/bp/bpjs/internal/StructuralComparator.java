@@ -52,6 +52,12 @@ import org.mozilla.javascript.Wrapper;
  *
  * <p>As in Rhino, the order of properties is ignored. So is the order of {@code Set} and
  * {@code Map} items.
+ *
+ * <p><b>Background:</b> a continuation is a paused b-thread. Rhino keeps it as a chain of call
+ * frames, one for each function that is running. A frame has the position in the code
+ * ({@code pc}), the scope, and the local variables. Rhino has no public access to these, or to
+ * the contents of objects such as {@code Set}, so they are read from private fields. The field
+ * names are those of Rhino 1.9.1.
  */
 public final class StructuralComparator {
 
@@ -158,6 +164,7 @@ public final class StructuralComparator {
         return contents;
     }
 
+    /** Compares pairs of objects, given as a1, b1, a2, b2, with everything they refer to. */
     private boolean compare(Object... pair) {
         // A queue instead of recursion, since object graphs can be deep.
         Deque<Object[]> pending = new ArrayDeque<>();
@@ -224,6 +231,7 @@ public final class StructuralComparator {
         return !a.getClass().getName().equals(FRAME_CLASS) || addAll(variables(a), variables(b), pending);
     }
 
+    /** Adds each pair of items to {@code pending}. Returns {@code false} if the lengths differ. */
     private static boolean addAll(Object[] a, Object[] b, Deque<Object[]> pending) {
         if (a.length != b.length) return false;
         for (int i = 0; i < a.length; i++) {
@@ -232,6 +240,7 @@ public final class StructuralComparator {
         return true;
     }
 
+    /** Like {@link #addAll}, for the properties, prototypes, and scopes of JavaScript objects. */
     private static boolean addProperties(Scriptable a, Scriptable b, Deque<Object[]> pending) {
         Map<Object, Object> propertiesOfA = properties(a);
         Map<Object, Object> propertiesOfB = properties(b);
@@ -242,6 +251,7 @@ public final class StructuralComparator {
         return true;
     }
 
+    /** Returns the properties of {@code s}. Symbols are replaced by a list with their name. */
     private static Map<Object, Object> properties(Scriptable s) {
         Map<Object, Object> properties = new HashMap<>();
         for (Object id : ids(s)) {
@@ -265,6 +275,7 @@ public final class StructuralComparator {
         }
     }
 
+    /** Reads a property. Its name can be a string, a number, or a symbol. */
     static Object valueOf(Scriptable s, Object id) {
         try {
             if (id instanceof Symbol) return ((SymbolScriptable) s).get((Symbol) id, s);
@@ -298,6 +309,10 @@ public final class StructuralComparator {
         return true;
     }
 
+    /**
+     * Removes the first candidate that equals {@code item}. Returns {@code false} if there is none.
+     * Comparing a candidate adds {@link #matches}, so these are removed if it is not equal.
+     */
     private boolean removeMatch(Object[] item, List<Object[]> candidates) {
         for (Iterator<Object[]> it = candidates.iterator(); it.hasNext(); ) {
             Object[] candidate = it.next();
@@ -336,6 +351,7 @@ public final class StructuralComparator {
                 || key instanceof Boolean || Undefined.isUndefined(key);
     }
 
+    /** Returns the same key for equal primitives, such as the integer 1 and the double 1.0. */
     private static Object normalized(Object primitive) {
         if (primitive instanceof CharSequence) return primitive.toString();
         if (primitive instanceof Integer) return ((Integer) primitive).doubleValue();
@@ -356,6 +372,7 @@ public final class StructuralComparator {
         return String.valueOf(((ScriptOrFn<?>) scriptOrFn).getDescriptor().getRawSource());
     }
 
+    /** Returns the local variables and temporary values of a call frame. Rhino keeps numbers separately. */
     static Object[] variables(Object frame) {
         Object source = read(FRAME_FIELDS.get(0), frame); // variables may be stored in another frame
         Object[] stack = ((Object[]) read(FRAME_FIELDS.get(1), source)).clone();
@@ -366,6 +383,7 @@ public final class StructuralComparator {
         return stack;
     }
 
+    /** Returns the {@link #PRIVATE_FIELDS} of a class and its superclasses. */
     static List<Field> fieldsOf(Class<?> aClass) {
         return FIELDS.computeIfAbsent(aClass, c -> {
             List<Field> fields = new ArrayList<>();
@@ -388,6 +406,7 @@ public final class StructuralComparator {
         return SAVED_FIELDS.computeIfAbsent(c, k -> Optional.ofNullable(findSavedFields(k))).orElse(null);
     }
 
+    /** Finds the result of {@link #savedFieldsOf(Class)}, which keeps it. */
     private static List<Field> findSavedFields(Class<?> c) {
         try {
             if (!Serializable.class.isAssignableFrom(c) || Externalizable.class.isAssignableFrom(c)

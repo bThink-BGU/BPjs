@@ -57,6 +57,7 @@ final class BuiltInFunctions {
         return obj instanceof Function ? REFERENCES.get(obj) : null;
     }
 
+    /** Adds references to the functions of {@code owner}, an object found at {@code path}. */
     private static void addFunctionsOf(ScriptableObject owner, String... path) {
         for (Object id : owner.getAllIds()) {
             Object value = valueOf(owner, id);
