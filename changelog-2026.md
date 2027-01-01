@@ -10,5 +10,6 @@
 * :bug: Verification recognizes repeated states of b-programs that use serializable Java objects without an `equals` method.
 * :bug: Verification recognizes repeated states of b-threads that sync inside `for...in` loops, so it scans fewer states and can finish on cyclic programs. ([#250](https://github.com/bThink-BGU/BPjs/issues/250))
 * :arrow_up: B-programs with many b-threads that share a name run faster. ([#250](https://github.com/bThink-BGU/BPjs/issues/250))
+* :bug: A warning is logged when two b-threads cannot be compared, for example since they hold an object that cannot be serialized. Before, they silently counted as different. ([#269](https://github.com/bThink-BGU/BPjs/issues/269))
 
 [Earlier Changes](changelog-2025.md)
