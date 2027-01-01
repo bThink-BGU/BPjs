@@ -59,6 +59,7 @@ public final class StructuralHash {
         return y ^ (y >>> 31);
     }
 
+    /** Hashes a value. {@code depth} is how many more levels to enter. Deeper objects get the same hash. */
     private long value(Object v, int depth) {
         if (v == null) return 1;
         if (Undefined.isUndefined(v)) return 2;
@@ -80,6 +81,7 @@ public final class StructuralHash {
         return hash;
     }
 
+    /** Hashes an object by its properties and private fields, and a function by its scopes. */
     private long object(Object o, int depth) {
         if (o instanceof Hashtable) {
             long[] sum = {4};
@@ -95,6 +97,7 @@ public final class StructuralHash {
         return hash;
     }
 
+    /** Hashes values by order. */
     private long sequence(Object[] values, int depth) {
         long hash = 6;
         for (Object v : values) {
@@ -112,6 +115,7 @@ public final class StructuralHash {
         return hash;
     }
 
+    /** Hashes properties. Their hashes are summed, so the order does not matter. */
     private long properties(ScriptableObject o, int depth) {
         long sum = 8;
         for (Object id : o.getAllIds()) {
