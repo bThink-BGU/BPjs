@@ -2,6 +2,8 @@
 
 ## 2026-12
 
+* :bug: A b-thread registered with data (`bp.registerBThread(name, data, func)`) can call `bp.fork()` before its first synchronization point. Before, this failed with a `NullPointerException`.
+* :bug: A JavaScript error in an interrupt handler is reported to the listeners, and as a violation in verification. Before, it was thrown out of the run or the verification.
 * :bug: `BProgramRunnerListener.bthreadDone` is called for every b-thread that runs to completion. Before, it was not called for b-threads that ended with changes to `bp.store`, or before their first synchronization point. ([#266](https://github.com/bThink-BGU/BPjs/issues/266))
 * :bug: Calling `bp.setInterruptHandler` in an interrupt handler is reported as an error. Before, it failed silently. ([#267](https://github.com/bThink-BGU/BPjs/issues/267))
 * :bug: In an interrupt handler, `bp.store` is the store of the running program: the handler reads current values, and its changes are applied at the next synchronization point. Before, it read the initial store and its changes were lost. ([#264](https://github.com/bThink-BGU/BPjs/issues/264))
