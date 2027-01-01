@@ -51,6 +51,11 @@ public abstract class BPEngineTask implements Callable<BThreadSyncSnapshot>{
         listener = aListener;
     }
     
+    /** @return The b-thread this task runs. */
+    public BThreadSyncSnapshot getBThread() {
+        return btss;
+    }
+
     abstract void callImpl(Context jsContext);
     
     @Override

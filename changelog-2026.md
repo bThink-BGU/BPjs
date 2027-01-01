@@ -2,6 +2,7 @@
 
 ## 2026-12
 
+* :bug: `BProgramRunnerListener.bthreadDone` is called for every b-thread that runs to completion. Before, it was not called for b-threads that ended with changes to `bp.store`, or before their first synchronization point. ([#266](https://github.com/bThink-BGU/BPjs/issues/266))
 * :bug: Calling `bp.setInterruptHandler` in an interrupt handler is reported as an error. Before, it failed silently. ([#267](https://github.com/bThink-BGU/BPjs/issues/267))
 * :bug: In an interrupt handler, `bp.store` is the store of the running program: the handler reads current values, and its changes are applied at the next synchronization point. Before, it read the initial store and its changes were lost. ([#264](https://github.com/bThink-BGU/BPjs/issues/264))
 * :sparkles: `StorageModificationStrategy.eventSelected` can modify the b-program store when an event is selected, before any b-thread is interrupted or resumed. The other methods of the strategy are now optional. ([#258](https://github.com/bThink-BGU/BPjs/issues/258))
