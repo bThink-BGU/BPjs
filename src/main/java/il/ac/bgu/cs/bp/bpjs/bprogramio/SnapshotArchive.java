@@ -47,8 +47,7 @@ public class SnapshotArchive {
         List<BThreadSyncSnapshot> bthreads = new ArrayList<>(snapshot.getBThreadSnapshots());
         bthreads.sort(Comparator.comparing(BThreadSyncSnapshot::getName));
         return io.serialize(new BProgramSyncSnapshot(snapshot.getBProgram(), new LinkedHashSet<>(bthreads),
-            snapshot.getDataStore(), snapshot.getExternalEvents(), snapshot.getViolationTag(),
-            snapshot.getStoreChanges()));
+            snapshot.getDataStore(), snapshot.getExternalEvents(), snapshot.getViolationTag()));
     }
 
     /**

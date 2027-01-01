@@ -150,9 +150,9 @@ public class BThreadSyncSnapshotContentsTest {
                 "['a', 'b'].forEach(k => bp.registerBThread('t', function () {"
                 + "  bp.store.put(k, 1); k = 0; bp.sync({request: bp.Event('x')}); }));"
             ).setup().start(exSvc, PASSTHROUGH);
+            assertEquals(2, state.getDataStore().size());
             assertEquals(1, state.getBThreadSnapshots().size());
             assertEquals(state, BProgramSyncSnapshotCloner.clone(state));
-            assertEquals(2, state.triggerEvent(new BEvent("x"), exSvc, List.of(), PASSTHROUGH).getDataStore().size());
         } finally {
             BPjs.getExecutorServiceMaker().returnService(exSvc);
         }

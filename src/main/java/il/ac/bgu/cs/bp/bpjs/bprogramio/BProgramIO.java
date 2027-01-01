@@ -31,9 +31,6 @@ import il.ac.bgu.cs.bp.bpjs.model.BThreadSyncSnapshot;
 import il.ac.bgu.cs.bp.bpjs.execution.jsproxy.MapProxy;
 import il.ac.bgu.cs.bp.bpjs.model.BEvent;
 import il.ac.bgu.cs.bp.bpjs.model.SafetyViolationTag;
-import il.ac.bgu.cs.bp.bpjs.model.StorageConsolidationResult;
-import il.ac.bgu.cs.bp.bpjs.model.StorageConsolidationResult.Conflict;
-import il.ac.bgu.cs.bp.bpjs.model.StorageConsolidationResult.Success;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -42,12 +39,10 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import org.mozilla.javascript.Context;
 import org.mozilla.javascript.Function;
 import org.mozilla.javascript.Scriptable;
@@ -340,7 +335,7 @@ public class BProgramIO {
         return scope;
     }
     
-    /** Writes a header, the store, the b-threads, the external events, and the pending store changes. */
+    /** Writes a header, the store, the b-threads, and the external events. */
     private void writeSnapshot(BProgramSyncSnapshot bpss, Collection<BThreadSyncSnapshot> bthreads, BPJSStubOutputStream outs) throws IOException {
         outs.writeObject(new Header(bthreads.size(), bpss.getExternalEvents().size(), bpss.getViolationTag()));
 
@@ -353,8 +348,6 @@ public class BProgramIO {
         for (BEvent ee : bpss.getExternalEvents()) {
             outs.writeObject(ee);
         }
-
-        outs.writeObject(toSavedForm(bpss.getStoreChanges()));
     }
     
     /** Reads what {@link #writeSnapshot} writes, in the same order. */
@@ -373,59 +366,7 @@ public class BProgramIO {
             externalEvents.add((BEvent) in.readObject());
         }
 
-        StorageConsolidationResult changes = fromSavedForm(in.readObject(), bthreads, dataStore);
-        return new BProgramSyncSnapshot(bprogram, bthreads, dataStore, externalEvents, header.fa, changes);
-    }
-
-    /** Saved form of {@link StorageConsolidationResult#ALREADY_APPLIED}. */
-    private static final String CHANGES_APPLIED = "applied";
-
-    /** @return the modification of each key, or a list of {b-thread name, modification} if they conflict. */
-    private static Object toSavedForm(StorageConsolidationResult changes) {
-        if ( changes == StorageConsolidationResult.ALREADY_APPLIED ) return CHANGES_APPLIED;
-        Map<String, Object> saved = new TreeMap<>(); // fixed order, as above
-        if ( changes instanceof Conflict ) {
-            ((Conflict) changes).conflicts.forEach( (key, mods) -> {
-                List<Object[]> list = new ArrayList<>();
-                mods.forEach( (bt, mod) -> list.add(new Object[]{bt.getName(), mod}) );
-                list.sort( Comparator.comparing(pair -> (String) pair[0]) );
-                saved.put(key, list);
-            });
-        } else {
-            saved.putAll( ((Success) changes).getUpdates() );
-        }
-        return saved.isEmpty() ? null : saved;
-    }
-
-    /**
-     * Rebuilds the store changes saved by {@link #toSavedForm}.
-     *
-     * @param saved     the saved form, or {@code null} if there were no changes
-     * @param bthreads  the b-threads of the snapshot, used for finding those that conflict by name
-     * @param dataStore the store of the snapshot
-     * @return the changes, or the conflict between them
-     */
-    private static StorageConsolidationResult fromSavedForm(Object saved, Set<BThreadSyncSnapshot> bthreads, Map<String, Object> dataStore) {
-        if ( CHANGES_APPLIED.equals(saved) ) return StorageConsolidationResult.ALREADY_APPLIED;
-        Map<String, MapProxy.Modification<Object>> updates = new HashMap<>();
-        Map<String, Map<BThreadSyncSnapshot, MapProxy.Modification<Object>>> conflicts = new HashMap<>();
-        if ( saved != null ) {
-            ((Map<String, Object>) saved).forEach( (key, value) -> {
-                if ( value instanceof List ) {
-                    Map<BThreadSyncSnapshot, MapProxy.Modification<Object>> mods = new HashMap<>();
-                    for ( Object[] pair : (List<Object[]>) value ) {
-                        // b-threads that are done are not part of the snapshot
-                        BThreadSyncSnapshot bthread = bthreads.stream().filter( bt -> bt.getName().equals(pair[0]) ).findAny()
-                            .orElseGet( () -> new BThreadSyncSnapshot((String) pair[0], null, null, null, null, null, new MapProxy<>(dataStore)) );
-                        mods.put(bthread, (MapProxy.Modification<Object>) pair[1]);
-                    }
-                    conflicts.put(key, mods);
-                } else {
-                    updates.put(key, (MapProxy.Modification<Object>) value);
-                }
-            });
-        }
-        return conflicts.isEmpty() ? new Success(updates) : new Conflict(conflicts);
+        return new BProgramSyncSnapshot(bprogram, bthreads, dataStore, externalEvents, header.fa);
     }
     
     private void writeBThreadSnapshot(BThreadSyncSnapshot bss, BPJSStubOutputStream outs) throws IOException {

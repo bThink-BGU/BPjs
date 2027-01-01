@@ -57,8 +57,10 @@ public class BThreadSyncSnapshot implements Serializable {
     
     /** 
      * The changes to the b-program data this b-thread wants to make.
-     * At a sync point they are kept by the {@link BProgramSyncSnapshot}, and
-     * this object holds none.
+     * These changes are not part of the sync snapshot serialized form, since at
+     * the serialization (i.e. after entering a sync point) all changes have been 
+     * applied to the program state, or we would have not been able to get into 
+     * the sync point due to conflict.
      */
     protected transient MapProxy<String, Object> bprogramStoreModifications;
 
@@ -206,7 +208,7 @@ public class BThreadSyncSnapshot implements Serializable {
               (!Objects.equals(bprogramStoreModifications,other.bprogramStoreModifications)) ) return false;
         
         if (continuation == null) {
-            return (other.continuation == null) && Objects.equals(entryPoint, other.entryPoint);
+            return (other.continuation == null) && entryPoint.equals(other.entryPoint);
         } else {
             if (other.getContinuation() == null) return false;
             try {

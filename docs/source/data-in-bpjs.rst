@@ -40,11 +40,11 @@ B-Program Data Store
 BP focuses on behaviors and events, and does not look so much into shared data storage. In particular, b-threads are only supposed to share data using events.
 This works for the most part, but sometimes it is easier to be able to share data in other ways. The B-Program data store allows sharing data using a map, reachable from any thread using ``bp.store``.
 
-The storage model for the b-program store is transactional. Changes made by a given b-thread are visible only to that b-thread, until an event is selected at the next synchronization point. Then, before resuming any b-thread, BPjs tries to consolidate all storage modifications. If the consolidation succeeds, the changes are applied and are visible to all b-threads. If it fails, the b-program enters a failed state, similar to the one it enters after an assertion fails. If no event is selected anymore, the last modifications are not applied.
+The storage model for the b-program store is transactional. Changes made by a given b-thread are visible only to that b-thread, until is requests synchronization. When entering a synchronization point, BPjs tries to consolidate all storage modifications. If the consolidation succeeds, the changes are applied and will be visible to the rest of the b-threads at the next cycle. If the consolidation fails, the b-program enters a failed state, similar to the one it enters after an assertion fails.
 
 .. note::
     
-    Developers can react to b-program store modifications, as well as change them, and attempt to fix storage conflicts. This is done by implementing the ``StorageModificationStrategy`` interface, and registering it with a ``BProgram``. See ``StorageModificationStrategy`` javadoc for details.
+    Developers can react to b-program store modifications, as well as change them, and attempt to fix storage conflicts. They can also modify the store when an event is selected, before any b-thread is resumed. This is done by implementing the ``StorageModificationStrategy`` interface, and registering it with a ``BProgram``. See ``StorageModificationStrategy`` javadoc for details.
 
 
 B-Program Data Store API
