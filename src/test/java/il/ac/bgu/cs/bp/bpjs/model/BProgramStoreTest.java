@@ -29,6 +29,8 @@ import il.ac.bgu.cs.bp.bpjs.analysis.ExecutionTraceInspection;
 import il.ac.bgu.cs.bp.bpjs.analysis.ExecutionTraceInspections;
 import il.ac.bgu.cs.bp.bpjs.analysis.VerificationResult;
 import il.ac.bgu.cs.bp.bpjs.analysis.violations.DetectedSafetyViolation;
+import il.ac.bgu.cs.bp.bpjs.BPjs;
+import il.ac.bgu.cs.bp.bpjs.bprogramio.BProgramSyncSnapshotCloner;
 import il.ac.bgu.cs.bp.bpjs.execution.BProgramRunner;
 import il.ac.bgu.cs.bp.bpjs.execution.jsproxy.MapProxy;
 import il.ac.bgu.cs.bp.bpjs.execution.listeners.BProgramRunnerListenerAdapter;
@@ -42,10 +44,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import static java.util.stream.Collectors.toSet;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -375,6 +379,55 @@ public class BProgramStoreTest {
                 if ( updates.containsKey("x") ) updates.put("written", new MapProxy.PutValue<>(true));
             }));
             assertTrue( new DfsBProgramVerifier().verify(sut).isViolationFound() );
+        }
+    }
+    
+    /** Also if one of the b-threads is done, and so it is not part of the saved state. */
+    @Test
+    public void conflictSurvivesCopying() throws Exception {
+        ExecutorService exSvc = BPjs.getExecutorServiceMaker().borrowWithName("BProgramStoreTest");
+        try {
+            for ( String code : List.of(
+                    CONFLICT.replace("STATEMENT", "{request: bp.Event('a')}"),
+                    "bp.registerBThread('p', function () { bp.store.put('c', 'p'); });" +
+                    "bp.registerBThread('q', function () { bp.store.put('c', 'q'); bp.sync({request: bp.Event('a')}); });") ) {
+                BProgramSyncSnapshot state = new StringBProgram(code).setup().start(exSvc, StorageModificationStrategy.PASSTHROUGH);
+                BProgramSyncSnapshot copy = BProgramSyncSnapshotCloner.clone(state);
+                assertEquals( code, state, copy );
+                
+                StorageConsolidationResult.Conflict conflict = (StorageConsolidationResult.Conflict) copy.getStoreChanges();
+                assertEquals( Set.of("p", "q"), conflict.conflicts.get("c").keySet().stream().map(BThreadSyncSnapshot::getName).collect(toSet()) );
+                assertTrue( copy.triggerEvent(new BEvent("a"), exSvc, List.of(), StorageModificationStrategy.PASSTHROUGH)
+                                .getViolationTag() instanceof StorageConflictViolation );
+            }
+        } finally {
+            BPjs.getExecutorServiceMaker().returnService(exSvc);
+        }
+    }
+    
+    /** Both changes lead to the same store, but a strategy may tell them apart. */
+    @Test
+    public void pendingChangesAreComparedOnlyForStrategies() throws Exception {
+        ExecutorService exSvc = BPjs.getExecutorServiceMaker().borrowWithName("BProgramStoreTest");
+        try {
+            for ( StorageModificationStrategy sms : List.of(StorageModificationStrategy.PASSTHROUGH, onChanges(updates -> {})) ) {
+                BProgram sut = new StringBProgram(
+                    "bp.store.put('x', 1);" +
+                    "bp.registerBThread('t', function () {" +
+                    "  var e = bp.sync({request: [bp.Event('write'), bp.Event('skip')]});" +
+                    "  if (e.name == 'write') bp.store.put('x', 1);" +
+                    "  e = null;" +
+                    "  bp.sync({request: bp.Event('a')});" +
+                    "});");
+                sut.setStorageModificationStrategy(sms);
+                BProgramSyncSnapshot start = sut.setup().start(exSvc, sms);
+                BProgramSyncSnapshot written = BProgramSyncSnapshotCloner.clone(start).triggerEvent(new BEvent("write"), exSvc, List.of(), sms);
+                BProgramSyncSnapshot skipped = BProgramSyncSnapshotCloner.clone(start).triggerEvent(new BEvent("skip"), exSvc, List.of(), sms);
+                assertEquals( written, BProgramSyncSnapshotCloner.clone(written) );
+                assertEquals( sms == StorageModificationStrategy.PASSTHROUGH, written.equals(skipped) );
+            }
+        } finally {
+            BPjs.getExecutorServiceMaker().returnService(exSvc);
         }
     }
     
