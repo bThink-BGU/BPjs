@@ -394,6 +394,14 @@ public class BProgramIO {
         return saved.isEmpty() ? null : saved;
     }
 
+    /**
+     * Rebuilds the store changes saved by {@link #toSavedForm}.
+     *
+     * @param saved     the saved form, or {@code null} if there were no changes
+     * @param bthreads  the b-threads of the snapshot, used for finding those that conflict by name
+     * @param dataStore the store of the snapshot
+     * @return the changes, or the conflict between them
+     */
     private static StorageConsolidationResult fromSavedForm(Object saved, Set<BThreadSyncSnapshot> bthreads, Map<String, Object> dataStore) {
         if ( CHANGES_APPLIED.equals(saved) ) return StorageConsolidationResult.ALREADY_APPLIED;
         Map<String, MapProxy.Modification<Object>> updates = new HashMap<>();
