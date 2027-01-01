@@ -28,7 +28,8 @@ import il.ac.bgu.cs.bp.bpjs.model.StorageConsolidationResult.Success;
 import java.util.Set;
 
 /**
- * A strategy that handles modifications to a b-program's data store.
+ * A strategy that handles modifications to a b-program's data store. It is called
+ * after an event is selected, and before b-threads are interrupted or resumed.
  * @author michael
  */
 public interface StorageModificationStrategy {
@@ -40,8 +41,8 @@ public interface StorageModificationStrategy {
      * This method may modify the requested changes as needed.
      * 
      * @param modifications The modifications requested to be applied.
-     * @param bpss the b-program sync snapshot the sync cycle started from.
-     * @param nextRoundBThreads The set of b-threads that will take part in the b-program's future cycles (including blocked ones). Modifiable.
+     * @param bpss the b-program sync snapshot the event was selected in.
+     * @param nextRoundBThreads The b-threads of {@code bpss}. Modifiable: b-threads removed from it do not continue.
      * @return A set of (possibly modified) modifications to be applied to the store.
      */
     StorageConsolidationResult.Success incomingModifications(
@@ -55,8 +56,8 @@ public interface StorageModificationStrategy {
      * do not agree with each other.
      * 
      * @param conflict The conflict description
-     * @param bpss the b-program sync snapshot the sync cycle started from.
-     * @param nextRoundBThreads The set of b-threads that will take part in the b-program's future cycles (including blocked ones). Modifiable.
+     * @param bpss the b-program sync snapshot the event was selected in.
+     * @param nextRoundBThreads The b-threads of {@code bpss}. Modifiable: b-threads removed from it do not continue.
      * @return A resolved conflict (using {@link il.ac.bgu.cs.bp.bpjs.model.StorageConsolidationResult.Success}), or a {@code Conflict}.
      * @see il.ac.bgu.cs.bp.bpjs.model.StorageConsolidationResult.Success
      */

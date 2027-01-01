@@ -44,6 +44,10 @@ public class MapProxy<K,V> implements java.io.Serializable {
             public String toString() {
                 return "{-DELETE-}";
             }
+
+            private Object readResolve() {
+                return DELETE; // compared by identity
+            }
             
         };
     }

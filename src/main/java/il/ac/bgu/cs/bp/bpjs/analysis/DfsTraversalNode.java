@@ -104,7 +104,8 @@ public class DfsTraversalNode {
         };
         try {
             DfsTraversalNode next = new DfsTraversalNode(bprog, 
-                copyState().triggerEvent(e, exSvc, Collections.singletonList(l),bprog.getStorageModificationStrategy()), e);
+                copyState().triggerEvent(e, exSvc, Collections.singletonList(l),bprog.getStorageModificationStrategy())
+                           .withStoreChangesApplied(bprog.getStorageModificationStrategy()), e);
             if ( caughtException[0] != null ) {
                 if ( caughtException[0] instanceof BPjsRuntimeException ){
                     throw (BPjsRuntimeException)(caughtException[0]);

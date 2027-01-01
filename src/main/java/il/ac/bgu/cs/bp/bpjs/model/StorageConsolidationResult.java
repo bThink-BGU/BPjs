@@ -35,6 +35,9 @@ import static java.util.stream.Collectors.joining;
  * @author michael
  */
 public abstract class StorageConsolidationResult {
+
+    /** Marks a snapshot whose store changes were applied before an event was selected. */
+    public static final Success ALREADY_APPLIED = new Success(Map.of());
     
        public static class Success extends StorageConsolidationResult {
         
@@ -68,6 +71,16 @@ public abstract class StorageConsolidationResult {
         
         public Map<String, MapProxy.Modification<Object>> getUpdates() {
             return updates;
+        }
+
+        @Override
+        public int hashCode() {
+            return updates.hashCode();
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return (obj instanceof Success) && updates.equals(((Success) obj).updates);
         }
     }
        
