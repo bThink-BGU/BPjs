@@ -211,8 +211,8 @@ public class BThreadSyncSnapshot implements Serializable {
         } else {
             if (other.getContinuation() == null) return false;
             if (org.mozilla.javascript.NativeContinuation.equalImplementations(continuation,other.getContinuation())) return true;
-            // Rhino's comparison misses some equal states.
             try {
+                // Rhino's comparison misses some equal states, so we try a slower but more accurate approach.
                 return ContinuationComparator.areEqual(continuation, other.getContinuation());
             } catch (java.io.IOException | RuntimeException e) {
                 return false; // Cannot be serialized, so we can't tell. Don't merge.
