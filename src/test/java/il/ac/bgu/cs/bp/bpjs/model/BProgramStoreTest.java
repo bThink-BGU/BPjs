@@ -231,7 +231,25 @@ public class BProgramStoreTest {
         assertEquals( List.of("A","B","C","D"), evtListener.eventNames() );
     }
     
+    /** As in {@link #lastLeg_run()}: changes a b-thread makes after its last sync are applied. */
     @Test
+    public void lastLeg_dfs() throws Exception {
+        final AtomicInteger ended = new AtomicInteger();
+        DfsBProgramVerifier vfr = new DfsBProgramVerifier();
+        vfr.addInspection( ExecutionTraceInspection.named("linear", (t) -> {
+            if ( t.getLastState().noBThreadsLeft() ) {
+                ended.incrementAndGet();
+                assertEquals( List.of("A","B","C","D"), traceEventNames(t) );
+            }
+            return Optional.empty();
+        }));
+        
+        VerificationResult res = vfr.verify(new ResourceBProgram("bp_store/bpStore_lastLegChanges.js"));
+        assertFalse( res.isViolationFound() );
+        assertEquals( 1, ended.get() );
+        assertEquals( 5, res.getScannedStatesCount() );
+    }
+        @Test
     public void changesAreAppliedAfterEventSelection() {
         List<String> log = Collections.synchronizedList(new ArrayList<>());
         BProgram sut = new StringBProgram(
