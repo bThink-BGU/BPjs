@@ -340,7 +340,7 @@ public class BProgramIO {
         return scope;
     }
     
-    /** Writes a header, the store, the b-threads, and the external events. */
+    /** Writes a header, the store, the b-threads, the external events, and the pending store changes. */
     private void writeSnapshot(BProgramSyncSnapshot bpss, Collection<BThreadSyncSnapshot> bthreads, BPJSStubOutputStream outs) throws IOException {
         outs.writeObject(new Header(bthreads.size(), bpss.getExternalEvents().size(), bpss.getViolationTag()));
 
@@ -377,6 +377,7 @@ public class BProgramIO {
         return new BProgramSyncSnapshot(bprogram, bthreads, dataStore, externalEvents, header.fa, changes);
     }
 
+    /** Saved form of {@link StorageConsolidationResult#ALREADY_APPLIED}. */
     private static final String CHANGES_APPLIED = "applied";
 
     /** @return the modification of each key, or a list of {b-thread name, modification} if they conflict. */

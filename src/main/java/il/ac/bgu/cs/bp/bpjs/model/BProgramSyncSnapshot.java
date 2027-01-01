@@ -166,6 +166,7 @@ public class BProgramSyncSnapshot {
                     ? updated : updated.resumeBThreads(anEvent, exSvc, listeners);
     }
     
+    /** Interrupts and resumes b-threads by the event, and waits until they reach their next sync. */
     private BProgramSyncSnapshot resumeBThreads(BEvent anEvent, ExecutorService exSvc, Iterable<BProgramRunnerListener> listeners) throws InterruptedException, BPjsRuntimeException {
         Set<BThreadSyncSnapshot> resumingThisRound = new HashSet<>(threadSnapshots.size());
         Set<BThreadSyncSnapshot> sleepingThisRound = new HashSet<>(threadSnapshots.size());
@@ -235,6 +236,7 @@ public class BProgramSyncSnapshot {
         return createNextSnapshot(nextRound, nextExternalEvents);
     }
     
+    /** Creates the snapshot of the next sync. It keeps the store changes of all b-threads, not applied yet. */
     private BProgramSyncSnapshot createNextSnapshot(Set<BThreadSyncSnapshot> nextRound, List<BEvent> nextExternalEvents) {
         StorageConsolidationResult changes = new MapProxyConsolidator().consolidate(nextRound);
         nextRound.forEach( BThreadSyncSnapshot::clearStorageModifications ); // now kept by the new snapshot
