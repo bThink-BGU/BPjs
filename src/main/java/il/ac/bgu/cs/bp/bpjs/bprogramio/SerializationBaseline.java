@@ -83,6 +83,7 @@ public final class SerializationBaseline {
         }
     }
 
+    /** Returns {@code data} as its difference from the original or the copied form, the shorter of the two. */
     byte[] encode(byte[] data) {
         byte[] fromOriginal = forms[0].encode(data);
         byte[] fromCopied = forms[1].encode(data);
@@ -127,6 +128,7 @@ public final class SerializationBaseline {
         }
     }
 
+    /** Checks that the data starts with {@code magic} and a known version. */
     private static void readStart(ByteBuffer in, int magic, String expected) throws StreamCorruptedException {
         if (in.getInt() != magic) {
             throw new StreamCorruptedException("This is not " + expected);
