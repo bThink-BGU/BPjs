@@ -116,6 +116,33 @@ public class BThreadSyncSnapshotEqualityTest {
         }
     }
 
+    /** When b-threads cannot be compared by structure, a warning says so, once. */
+    @Test
+    public void failedStructuralComparison_givesOneWarning() throws Exception {
+        BpLog previous = BPjs.log();
+        BpListLog log = BPjs.setLogger(new BpListLog());
+        try {
+            // Symbols are matched by name, so two properties whose symbols share a name cannot be matched.
+            List<BThreadSyncSnapshot> pair = pairFrom(
+                "function make(i) { bp.registerBThread('s' + i, function() {\n"
+              + "  var o = {}; o[Symbol('k')] = 1; o[Symbol('k')] = 2;\n"
+              + "  bp.sync({request: bp.Event('x')}); o.toString();\n"
+              + "}); }\n"
+              + "make(0); make(1);");
+            pair.forEach( bt -> bt.setName("twoSymbols") );
+            pair.get(0).equals(pair.get(1));
+            pair.get(1).equals(pair.get(0));
+
+            List<String> warnings = new ArrayList<>(log.getWarn());
+            warnings.removeIf( w -> !w.contains("by structure") );
+            assertEquals(log.getWarn().toString(), 1, warnings.size());
+            assertTrue(warnings.get(0), warnings.get(0).contains("twoSymbols"));
+            assertTrue(warnings.get(0), warnings.get(0).contains("Symbols share a name"));
+        } finally {
+            BPjs.setLogger(previous);
+        }
+    }
+
     private static void assertEqualWithSameHash(List<BThreadSyncSnapshot> pair) {
         assertEquals(pair.get(0), pair.get(1));
         assertEquals(pair.get(1), pair.get(0));

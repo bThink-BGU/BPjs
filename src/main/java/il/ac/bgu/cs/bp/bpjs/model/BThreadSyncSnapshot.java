@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class BThreadSyncSnapshot implements Serializable {
 
-    /** The b-thread names and exception types that {@link #warnOnce} already logged. */
+    /** The warnings that {@link #warnOnce} already logged. */
     private static final Set<String> WARNED = ConcurrentHashMap.newKeySet();
     private static final int MAX_WARNINGS = 100;
 
@@ -222,6 +222,7 @@ public class BThreadSyncSnapshot implements Serializable {
                 if (StructuralComparator.areEqual(continuation, other.getContinuation())) return true;
             } catch (RuntimeException e) {
                 // Some objects cannot be compared by structure. Try the serialized form.
+                warnOnce("Cannot compare the states of b-thread {0} by structure, so their serialized forms are compared. Cause: {1}", e);
             }
             try {
                 // The structural comparison may miss equal states, so we also compare the serialized forms.
@@ -234,12 +235,12 @@ public class BThreadSyncSnapshot implements Serializable {
     }
 
     /**
-     * Logs a warning about this b-thread, once per b-thread name and exception type:
+     * Logs a warning about this b-thread, once per message, b-thread name and exception type:
      * verification compares b-threads many times.
      * @param message gets the b-thread name as <code>{0}</code>, and {@code e} as <code>{1}</code>.
      */
     private void warnOnce(String message, Exception e) {
-        if ( WARNED.size() < MAX_WARNINGS && WARNED.add(name + "/" + e.getClass().getName()) ) {
+        if ( WARNED.size() < MAX_WARNINGS && WARNED.add(message + "/" + name + "/" + e.getClass().getName()) ) {
             BPjs.log().warn(message, name, e);
         }
     }
