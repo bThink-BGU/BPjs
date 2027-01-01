@@ -1,5 +1,6 @@
 package il.ac.bgu.cs.bp.bpjs.model;
 
+import il.ac.bgu.cs.bp.bpjs.bprogramio.ContinuationComparator;
 import il.ac.bgu.cs.bp.bpjs.execution.jsproxy.MapProxy;
 import il.ac.bgu.cs.bp.bpjs.internal.ScriptableUtils;
 import java.io.Serializable;
@@ -210,20 +211,11 @@ public class BThreadSyncSnapshot implements Serializable {
         } else {
             if (other.getContinuation() == null) return false;
             if (org.mozilla.javascript.NativeContinuation.equalImplementations(continuation,other.getContinuation())) return true;
-            // Fall back to serialized continuation bytes when Rhino's implementation
-            // equality misses semantically equivalent states.
             try {
-                java.io.ByteArrayOutputStream baos1 = new java.io.ByteArrayOutputStream();
-                try (java.io.ObjectOutputStream oos1 = new java.io.ObjectOutputStream(baos1)) {
-                    oos1.writeObject(continuation);
-                }
-                java.io.ByteArrayOutputStream baos2 = new java.io.ByteArrayOutputStream();
-                try (java.io.ObjectOutputStream oos2 = new java.io.ObjectOutputStream(baos2)) {
-                    oos2.writeObject(other.getContinuation());
-                }
-                return java.util.Arrays.equals(baos1.toByteArray(), baos2.toByteArray());
-            } catch (java.io.IOException e) {
-                return false;
+                // Rhino's comparison misses some equal states, so we try a slower but more accurate approach.
+                return ContinuationComparator.areEqual(continuation, other.getContinuation());
+            } catch (java.io.IOException | RuntimeException e) {
+                return false; // Cannot be serialized, so we can't tell. Don't merge.
             }
         }
     }
