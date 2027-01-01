@@ -256,6 +256,9 @@ public class BProgramJsProxy extends SyncStatementBuilder
 
     public void setInterruptHandler(Object aPossibleHandler) {
         final BThreadData currenntBThread = CURRENT_BTHREAD.get();
+        if ( currenntBThread == null || currenntBThread.snapshot == null ) {
+            throw new BPjsOutsideOfBThreadException("Calling bp.setInterruptHandler outside of a b-thread is forbidden");
+        }
         if ( aPossibleHandler == null ) {
             currenntBThread.snapshot.setInterruptHandler(null);
         } else {

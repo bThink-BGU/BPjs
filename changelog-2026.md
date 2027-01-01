@@ -2,6 +2,7 @@
 
 ## 2026-12
 
+* :bug: Calling `bp.setInterruptHandler` in an interrupt handler is reported as an error. Before, it failed silently. ([#267](https://github.com/bThink-BGU/BPjs/issues/267))
 * :bug: In an interrupt handler, `bp.store` is the store of the running program: the handler reads current values, and its changes are applied at the next synchronization point. Before, it read the initial store and its changes were lost. ([#264](https://github.com/bThink-BGU/BPjs/issues/264))
 * :sparkles: `StorageModificationStrategy.eventSelected` can modify the b-program store when an event is selected, before any b-thread is interrupted or resumed. The other methods of the strategy are now optional. ([#258](https://github.com/bThink-BGU/BPjs/issues/258))
 * :arrow_up: Verification uses much less memory, since visited states and the states of the current path are kept as differences. `BProgramSnapshotVisitedStateStore.getStates()` and `ExecutionTrace.Entry.getState()` may now return a new copy on each call. ([#249](https://github.com/bThink-BGU/BPjs/issues/249), [#257](https://github.com/bThink-BGU/BPjs/issues/257))
