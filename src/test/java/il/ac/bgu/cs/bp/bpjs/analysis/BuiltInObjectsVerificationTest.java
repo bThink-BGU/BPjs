@@ -1,6 +1,11 @@
 package il.ac.bgu.cs.bp.bpjs.analysis;
 
 import il.ac.bgu.cs.bp.bpjs.model.StringBProgram;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -76,6 +81,73 @@ public class BuiltInObjectsVerificationTest {
     @Test
     public void nestedSet() throws Exception {
         assertCounts("{m: new Map([['s', new Set()]])}", "v.m.get('s').add(v.m.get('s').size)", "v.m.get('s').size");
+    }
+
+    /** See issue #261. */
+    @Test
+    public void javaListsAndMaps() throws Exception {
+        assertCounts("new java.util.ArrayList()", "v.add('x')", "v.size()");
+        assertCounts("new java.util.LinkedList([0])", "v[0] = v[0] + 1", "Number(v[0])");
+        assertCounts("new java.util.HashMap()", "v.put('k' + v.size(), 1)", "v.size()");
+        assertCounts("new java.util.TreeMap({k: 0})", "v.put('k', v.get('k') + 1)", "Number(v.get('k'))");
+    }
+
+    @Test
+    public void javaArrays() throws Exception {
+        assertCounts("java.lang.reflect.Array.newInstance(java.lang.Integer.TYPE, 1)", "v[0] = v[0] + 1", "v[0]");
+        assertCounts("java.lang.reflect.Array.newInstance(java.lang.String, 1)", "v[0] = (v[0] || '') + 'x'", "String(v[0]).length");
+    }
+
+    /** See issue #261. The parent and the child each add an item to their own copy. */
+    @Test
+    public void javaListsAndMapsAreCopiedByFork() throws Exception {
+        for (String[] s : new String[][]{{"ArrayList", "v.add('before')", "v.add('after')", "[before, after]"},
+                                         {"LinkedHashMap", "v.put('before', 'x')", "v.put('after', 'y')", "{before=x, after=y}"}}) {
+            VerificationResult res = verify(
+                "bp.registerBThread('t', function () {\n"
+              + "  var v = new java.util." + s[0] + "();\n"
+              + "  " + s[1] + ";\n"
+              + "  bp.fork();\n"
+              + "  " + s[2] + ";\n"
+              + "  bp.sync({request: bp.Event('step')});\n"
+              + "  bp.ASSERT(v.toString() == '" + s[3] + "', 'got ' + v);\n"
+              + "});");
+            assertFalse(res.getViolation().map(Object::toString).orElse(s[0]), res.isViolationFound());
+        }
+    }
+
+    public static List<Integer> listOfIntegers() {
+        return new ArrayList<>(List.of(1));
+    }
+
+    public static List<List<Integer>> listOfLists() {
+        return new ArrayList<>(List.of(listOfIntegers()));
+    }
+
+    public static Map<String, Integer> mapToIntegers() {
+        return new HashMap<>(Map.of("k", 1));
+    }
+
+    public static boolean firstIsInteger(Collection<?> items) {
+        return items.iterator().next() instanceof Integer;
+    }
+
+    /** Rhino converts new items to the declared type of the items. Otherwise, 7 is not stored as an {@code Integer}. */
+    @Test
+    public void typesOfItemsSurviveCopying() throws Exception {
+        String test = "Packages." + BuiltInObjectsVerificationTest.class.getName();
+        for (String[] s : new String[][]{{"listOfIntegers()", "v[0] = 7", "v"}, {"listOfLists()", "v[0][0] = 7", "v[0]"},
+                                         {"mapToIntegers()", "v.k = 7", "v.values()"}}) {
+            VerificationResult res = verify(
+                "bp.registerBThread('t', function () {\n"
+              + "  var v = " + test + "." + s[0] + ";\n"
+              + "  bp.sync({request: bp.Event('a')});\n"
+              + "  bp.sync({request: bp.Event('b')});\n"
+              + "  " + s[1] + ";\n"
+              + "  bp.ASSERT(" + test + ".firstIsInteger(" + s[2] + "), 'not an integer');\n"
+              + "});");
+            assertFalse(s[0], res.isViolationFound());
+        }
     }
 
     @Test

@@ -78,6 +78,7 @@ public class BThreadSyncSnapshotContentsTest {
                 "new Number(5)", "new String('ab')", "new Boolean(true)", "/a+/g", "Symbol('s')", "[1, 2].map(x => x)",
                 "bp.Event('e', {n: 1})", "(x => () => x)(5)", "Math.max", "withSymbol(1)", "BigInt('9007199254740993')",
                 LIST + "([1, {n: 1}])", SET + "(['a', {n: 1}])",
+                "new java.util.ArrayList([1, {n: 1}])", "new java.util.HashMap({k: {n: 1}})", "java.util.List.of(1, 2).toArray()",
                 "java.lang.Long.valueOf('9007199254740993')",
                 "(function () { var m = new Map(); m.set('self', m); return m; })()" }) {
             assertEquality(true, v, v);
@@ -104,6 +105,11 @@ public class BThreadSyncSnapshotContentsTest {
             {LIST + "([1])", LIST + "([1, 2])"},
             {SET + "([{n: 1}])", SET + "([{n: 2}])"},
             {SET + "(['a'])", LIST + "(['a'])"},
+            {"new java.util.ArrayList([{n: 1}])", "new java.util.ArrayList([{n: 2}])"},
+            {"new java.util.ArrayList([1])", "new java.util.ArrayList([1, 2])"},
+            {"new java.util.HashMap({k: {n: 1}})", "new java.util.HashMap({k: {n: 2}})"},
+            {"new java.util.HashMap({k: 1})", "new java.util.HashMap({j: 1})"},
+            {"java.util.List.of(1, 2).toArray()", "java.util.List.of(1, 3).toArray()"},
             // these are the same when converted to double
             {"BigInt('9007199254740993')", "BigInt('9007199254740992')"},
             {"java.lang.Long.valueOf('9007199254740993')", "java.lang.Long.valueOf('9007199254740992')"},
@@ -123,7 +129,8 @@ public class BThreadSyncSnapshotContentsTest {
                     "new DataView(new ArrayBuffer(3))", "Symbol('s')", "[1, , 'a']", "Object.freeze({n: 1})",
                     "(function () { return arguments; })(1, 2)", "(function () {}).bind(null, 1)",
                     "java.lang.Integer.valueOf(3)", "Math", "JSON", "BigInt(5)",
-                    LIST + "([1, {}])", SET + "(['a', {}])"}) {
+                    LIST + "([1, {}])", SET + "(['a', {}])",
+                    "new java.util.ArrayList([1, {}])", "new java.util.HashMap({k: {}})", "java.util.List.of(1, 2).toArray()"}) {
                 BProgramSyncSnapshot state = new StringBProgram(
                     "const g = " + v + "; bp.registerBThread('t', function () { bp.sync({request: bp.Event('x')}); });"
                 ).setup().start(exSvc, PASSTHROUGH);
