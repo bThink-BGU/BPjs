@@ -38,6 +38,11 @@ public interface StorageModificationStrategy {
      * An event was selected. The returned modifications are applied to the store
      * before any b-thread is interrupted or resumed, so all b-threads see them.
      * Modifications made by the resumed b-threads are applied after them.
+     * <p>
+     * BPjs calls this method through
+     * {@link #eventSelected(BEvent, BProgramSyncSnapshot, Set)}, so what that
+     * form says about the Rhino context, {@code bp.store}, and what the method
+     * throws applies here as well.
      * 
      * @param event the selected event.
      * @param bpss the b-program sync snapshot the event was selected in.
@@ -45,6 +50,46 @@ public interface StorageModificationStrategy {
      */
     default Success eventSelected( BEvent event, BProgramSyncSnapshot bpss ) {
         return new Success(Map.of());
+    }
+    
+    /**
+     * The form of {@link #eventSelected(BEvent, BProgramSyncSnapshot)} that can
+     * also end b-threads and report failed assertions. This is the form BPjs
+     * calls; by default it calls the other one.
+     * <p>
+     * When an event is selected, the order is:
+     * <ol>
+     *  <li>The listeners' {@code eventSelected}.</li>
+     *  <li>This method.</li>
+     *  <li>The returned modifications are applied to the store.</li>
+     *  <li>The b-threads this method removed and the b-threads the event
+     *      interrupts are ended, and their interrupt handlers run.</li>
+     *  <li>B-threads are resumed, and then the registered ones are started.</li>
+     * </ol>
+     * Removing a b-thread from {@code bthreads} ends it as an interrupt does: the
+     * set shows it as gone at once, and after this method returns, the listeners
+     * are informed, its interrupt handler is called with the event, and it is not
+     * resumed. The handler uses {@code bp.store} as any interrupt handler does.
+     * Adding to the set throws {@link UnsupportedOperationException}. The set
+     * may only be used during the call. B-threads registered during the call
+     * start in the same step, and see the returned modifications.
+     * <p>
+     * The method runs inside an entered Rhino context, so it can run JavaScript.
+     * JavaScript that runs during the call cannot use {@code bp.store} of this
+     * b-program: the store is changed through the returned modifications. A
+     * {@link il.ac.bgu.cs.bp.bpjs.execution.tasks.FailedAssertionException}
+     * thrown by this method, or by JavaScript it runs, is a failed assertion
+     * violation, and then no modifications are applied and the removed b-threads
+     * are not ended. JavaScript errors are thrown as
+     * {@link il.ac.bgu.cs.bp.bpjs.exceptions.BPjsRuntimeException}.
+     * 
+     * @param event the selected event.
+     * @param bpss the b-program sync snapshot the event was selected in.
+     * @param bthreads the b-threads of {@code bpss}. Supports removal only.
+     * @return The modifications to apply.
+     */
+    default Success eventSelected( BEvent event, BProgramSyncSnapshot bpss, Set<BThreadSyncSnapshot> bthreads ) {
+        return eventSelected(event, bpss);
     }
     
     /**
