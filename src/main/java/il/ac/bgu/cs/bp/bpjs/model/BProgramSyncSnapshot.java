@@ -7,12 +7,19 @@ import il.ac.bgu.cs.bp.bpjs.exceptions.BPjsException;
 import il.ac.bgu.cs.bp.bpjs.exceptions.BPjsRuntimeException;
 import il.ac.bgu.cs.bp.bpjs.execution.jsproxy.BProgramJsProxy;
 import il.ac.bgu.cs.bp.bpjs.execution.jsproxy.MapProxy;
+import il.ac.bgu.cs.bp.bpjs.execution.tasks.FailedAssertionException;
 import il.ac.bgu.cs.bp.bpjs.execution.tasks.ResumeBThread;
 import il.ac.bgu.cs.bp.bpjs.execution.tasks.StartBThread;
 
+import java.util.AbstractSet;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
 import static java.util.stream.Collectors.toList;
@@ -33,6 +40,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.mozilla.javascript.EcmaError;
+import org.mozilla.javascript.RhinoException;
+import org.mozilla.javascript.ScriptStackElement;
 import org.mozilla.javascript.Scriptable;
 import org.mozilla.javascript.WrappedException;
 
@@ -148,21 +157,71 @@ public class BProgramSyncSnapshot {
     	triggered = true;
         listeners.forEach(l->l.eventSelected(bprog, anEvent));
 
-        Success modifications = sms.eventSelected(anEvent, this);
+        // By identity, as the hash of a b-thread may change.
+        Set<BThreadSyncSnapshot> removedByStep = Collections.newSetFromMap(new IdentityHashMap<>());
+        Success modifications = runEventStep(anEvent, sms, removedByStep);
         logChanges(modifications);
         BProgramSyncSnapshot updated = modifications.updates.isEmpty() ? this
             : new BProgramSyncSnapshot(bprog, threadSnapshots, modifications.apply(dataStore), externalEvents, violationTag.get());
-        return updated.resumeBThreads(anEvent, exSvc, listeners, sms);
+        try {
+            return updated.resumeBThreads(anEvent, removedByStep, exSvc, listeners, sms);
+        } finally {
+            hashCodeCache = Integer.MIN_VALUE; // b-threads may have been removed from the set.
+        }
+    }
+    
+    /**
+     * Runs the event step of {@code sms}, treating what it throws like what a
+     * b-thread throws: a failed assertion invalidates the state, and JavaScript
+     * errors become BPjs exceptions.
+     * 
+     * @param removed Filled with the b-threads the step removed; left empty if an assertion failed.
+     * @return The modifications of the step; none if an assertion failed.
+     */
+    private Success runEventStep(BEvent anEvent, StorageModificationStrategy sms, Set<BThreadSyncSnapshot> removed) {
+        // Restored rather than cleared, as a step may run another b-program.
+        BProgram outerStepProgram = BProgramJsProxy.setEventStepProgram(bprog);
+        try (Context ctxt = BPjs.enterRhinoContext()) {
+            return sms.eventSelected(anEvent, this, new RemovableBThreadSet(removed));
+            
+        } catch ( FailedAssertionException fae ) {
+            // Thrown from Java, so there's no script stack.
+            recordEventStepFailure(fae, null);
+            
+        } catch ( WrappedException we ) {
+            Throwable cause = we.getWrappedException();
+            if ( cause instanceof FailedAssertionException ) {
+                recordEventStepFailure((FailedAssertionException)cause, we.getScriptStack());
+            } else if ( cause instanceof BPjsException ) {
+                throw (BPjsException)cause;
+            } else {
+                throw new BPjsRuntimeException("JavaScript Error: " + we.getMessage(), we);
+            }
+            
+        } catch ( RhinoException re ) {
+            throw new BPjsRuntimeException("JavaScript Error: " + re.getMessage(), re);
+            
+        } finally {
+            BProgramJsProxy.setEventStepProgram(outerStepProgram);
+        }
+        removed.clear();
+        return new Success(Map.of());
+    }
+    
+    private void recordEventStepFailure(FailedAssertionException fae, ScriptStackElement[] scriptStack) {
+        FailedAssertionViolation violation = new FailedAssertionViolation(fae.getMessage(), "---strategy_event_step");
+        violation.setScriptStack(scriptStack);
+        violationTag.compareAndSet(null, violation);
     }
     
     /** Interrupts and resumes b-threads by the event, and waits until they reach their next sync. */
-    private BProgramSyncSnapshot resumeBThreads(BEvent anEvent, ExecutorService exSvc, Iterable<BProgramRunnerListener> listeners, StorageModificationStrategy sms) throws InterruptedException, BPjsRuntimeException {
+    private BProgramSyncSnapshot resumeBThreads(BEvent anEvent, Set<BThreadSyncSnapshot> removedByStep, ExecutorService exSvc, Iterable<BProgramRunnerListener> listeners, StorageModificationStrategy sms) throws InterruptedException, BPjsRuntimeException {
         Set<BThreadSyncSnapshot> resumingThisRound = new HashSet<>(threadSnapshots.size());
         Set<BThreadSyncSnapshot> sleepingThisRound = new HashSet<>(threadSnapshots.size());
         List<BEvent> nextExternalEvents = new ArrayList<>(getExternalEvents());
         List<BThreadSyncSnapshot> interruptHandlerChanges;
         try (Context ctxt = BPjs.enterRhinoContext()) {
-            interruptHandlerChanges = handleInterrupts(anEvent, listeners, bprog, ctxt);
+            interruptHandlerChanges = handleInterrupts(anEvent, removedByStep, listeners, bprog, ctxt);
             nextExternalEvents.addAll(bprog.drainEnqueuedExternalEvents());
             
             // Split threads to those that advance this round and those that sleep.
@@ -255,18 +314,23 @@ public class BProgramSyncSnapshot {
     }
     
     /**
-     * Removes the b-threads that {@code anEvent} interrupts, and calls their interrupt handlers.
+     * Removes the b-threads that {@code anEvent} interrupts and those the event step removed,
+     * and calls their interrupt handlers.
      * A handler is not run as a b-thread, but {@code bp.store} works in it as in one.
      * @return For each handler that changed the store, a b-thread snapshot that holds only these changes.
      */
-    private List<BThreadSyncSnapshot> handleInterrupts(BEvent anEvent, Iterable<BProgramRunnerListener> listeners, BProgram bprog, Context ctxt) {
+    private List<BThreadSyncSnapshot> handleInterrupts(BEvent anEvent, Set<BThreadSyncSnapshot> removedByStep, Iterable<BProgramRunnerListener> listeners, BProgram bprog, Context ctxt) {
         List<BThreadSyncSnapshot> storeChanges = new ArrayList<>();
-        Set<BThreadSyncSnapshot> interrupted = threadSnapshots.stream()
-                .filter(bt -> bt.getSyncStatement().getInterrupt().contains(anEvent))
-                .collect(toSet());
+        Set<BThreadSyncSnapshot> interrupted = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<BThreadSyncSnapshot> inOrder = threadSnapshots.stream()
+                .filter(bt -> removedByStep.contains(bt) || bt.getSyncStatement().getInterrupt().contains(anEvent))
+                .collect(toList());
+        interrupted.addAll(inOrder);
         if (!interrupted.isEmpty()) {
-            threadSnapshots.removeAll(interrupted);
-            interrupted.forEach(bt -> {
+            // removeIf, as removeAll does not find a b-thread whose hash has changed.
+            threadSnapshots.removeIf(interrupted::contains);
+            hashCodeCache = Integer.MIN_VALUE;
+            inOrder.forEach(bt -> {
                 listeners.forEach(l -> l.bthreadRemoved(bprog, bt));
                 bt.getInterrupt()
                         .ifPresent( func -> {
@@ -292,6 +356,70 @@ public class BProgramSyncSnapshot {
             });
         }
         return storeChanges;
+    }
+
+    /**
+     * The b-threads of this snapshot, for the event step. Removing a b-thread
+     * hides it from this set and records it; adding is not supported.
+     */
+    private class RemovableBThreadSet extends AbstractSet<BThreadSyncSnapshot> {
+        private final Set<BThreadSyncSnapshot> removed;
+
+        /** @param removedBThreads an identity-based set, to record removals in. */
+        RemovableBThreadSet(Set<BThreadSyncSnapshot> removedBThreads) {
+            removed = removedBThreads;
+        }
+
+        @Override
+        public Iterator<BThreadSyncSnapshot> iterator() {
+            Iterator<BThreadSyncSnapshot> source = threadSnapshots.iterator();
+            return new Iterator<>() {
+                private BThreadSyncSnapshot upcoming;
+                private BThreadSyncSnapshot current;
+
+                @Override
+                public boolean hasNext() {
+                    while ( upcoming == null || removed.contains(upcoming) ) {
+                        if ( ! source.hasNext() ) return false;
+                        upcoming = source.next();
+                    }
+                    return true;
+                }
+
+                @Override
+                public BThreadSyncSnapshot next() {
+                    if ( ! hasNext() ) throw new NoSuchElementException();
+                    current = upcoming;
+                    upcoming = null;
+                    return current;
+                }
+
+                @Override
+                public void remove() {
+                    if ( current == null ) throw new IllegalStateException("No b-thread to remove");
+                    removed.add(current);
+                    current = null;
+                }
+            };
+        }
+
+        @Override
+        public int size() {
+            return threadSnapshots.size() - removed.size();
+        }
+
+        // The inherited removeAll and retainAll may look b-threads up by hash.
+        @Override
+        public boolean removeAll(Collection<?> c) {
+            List<?> targets = new ArrayList<>(c);
+            return removeIf(targets::contains);
+        }
+
+        @Override
+        public boolean retainAll(Collection<?> c) {
+            List<?> kept = new ArrayList<>(c);
+            return removeIf(bt -> !kept.contains(bt));
+        }
     }
 
     public List<BEvent> getExternalEvents() {
