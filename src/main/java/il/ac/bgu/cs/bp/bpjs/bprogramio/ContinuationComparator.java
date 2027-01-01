@@ -7,6 +7,7 @@ import java.io.OutputStream;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.mozilla.javascript.Context;
 import org.mozilla.javascript.NativeContinuation;
 import org.mozilla.javascript.Scriptable;
@@ -19,7 +20,16 @@ import org.mozilla.javascript.ScriptableObject;
 public final class ContinuationComparator {
 
     private final Set<SerializationStubber> stubbers = new HashSet<>();
-
+    
+    private static Supplier<ContinuationComparator> INSTANCE = new Supplier<>(){
+        @Override
+        public ContinuationComparator get() {
+            ContinuationComparator instance = new ContinuationComparator();
+            INSTANCE = () -> instance;
+            return instance;
+        }
+    };
+    
     private ContinuationComparator() {
         for ( var f : BPjs.getRegisteredStubberFactories() ) {
             stubbers.add( f.build(null) ); // we only write, so no b-program is needed.
@@ -34,13 +44,13 @@ public final class ContinuationComparator {
      */
     public static boolean areEqual(NativeContinuation a, NativeContinuation b) throws IOException {
         try (Context cx = BPjs.enterRhinoContext()) {
-            ContinuationComparator cmp = new ContinuationComparator();
+            var cmp = INSTANCE.get();
             // Most unequal pairs differ outside the global scope, which may be large. So
             // leave it out first. A match must be confirmed using the full form, even when
             // both use the same scope: a reference to a global object and a reference to a
             // copy of it differ only there.
-            return Arrays.equals( cmp.write(a, globalScopeOf(a)), cmp.write(b, globalScopeOf(b)) )
-                && Arrays.equals( cmp.write(a, null), cmp.write(b, null) );
+            return Arrays.equals( cmp.toArray(a, globalScopeOf(a)), cmp.toArray(b, globalScopeOf(b)) )
+                && Arrays.equals( cmp.toArray(a, null), cmp.toArray(b, null) );
         }
     }
 
@@ -49,7 +59,7 @@ public final class ContinuationComparator {
     }
 
     /** @param omitted an object to replace with a marker, or {@code null}. */
-    private byte[] write(NativeContinuation c, Object omitted) throws IOException {
+    private byte[] toArray(NativeContinuation c, Object omitted) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (OmittingStream out = new OmittingStream(bytes, stubbers, omitted)) {
             out.writeObject(c);
@@ -59,16 +69,16 @@ public final class ContinuationComparator {
 
     private static class OmittingStream extends BPJSStubOutputStream {
         private static final String MARKER = "omitted";
-        private final Object omitted;
+        private final Object toOmit;
 
         OmittingStream(OutputStream out, Set<SerializationStubber> stubbers, Object anObject) throws IOException {
             super(out, stubbers);
-            omitted = anObject;
+            toOmit = anObject;
         }
 
         @Override
         protected Object replaceObject(Object obj) throws IOException {
-            return (obj != null && obj == omitted) ? MARKER : super.replaceObject(obj);
+            return (obj == toOmit) ? MARKER : super.replaceObject(obj);
         }
     }
 }

@@ -217,6 +217,7 @@ public class BThreadSyncSnapshot implements Serializable {
                 // Some objects cannot be compared by structure. Try the serialized form.
             }
             try {
+                // The structural comparison may miss equal states, so we also compare the serialized forms.
                 return ContinuationComparator.areEqual(continuation, other.getContinuation());
             } catch (java.io.IOException | RuntimeException e) {
                 return false; // Cannot be serialized, so we can't tell. Don't merge.
