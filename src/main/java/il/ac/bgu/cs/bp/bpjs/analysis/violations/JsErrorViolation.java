@@ -27,7 +27,9 @@ import il.ac.bgu.cs.bp.bpjs.analysis.ExecutionTrace;
 import il.ac.bgu.cs.bp.bpjs.exceptions.BPjsRuntimeException;
 
 /**
- *
+ * A violation due to JavaScript error.
+ * 
+ * TODO: Should this be a subclass of DetectedSafetyViolation?
  * @author michael
  */
 public class JsErrorViolation extends Violation {
