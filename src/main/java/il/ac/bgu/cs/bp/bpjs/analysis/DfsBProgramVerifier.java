@@ -184,8 +184,7 @@ public class DfsBProgramVerifier {
         long start = System.currentTimeMillis();
         listener.started(this);
         try (Context cx = BPjs.enterRhinoContext() ) {
-            BProgramSyncSnapshot startState = currentBProgram.setup().start(execSvc, currentBProgram.getStorageModificationStrategy())
-                .withStoreChangesApplied(currentBProgram.getStorageModificationStrategy());
+            BProgramSyncSnapshot startState = currentBProgram.setup().start(execSvc, currentBProgram.getStorageModificationStrategy());
             savedStates.keepLive(startState);
             Violation vio = dfsUsingStack(new DfsTraversalNode(currentBProgram, startState, null), execSvc);
             

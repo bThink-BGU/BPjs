@@ -2,8 +2,8 @@
 
 ## 2026-12
 
+* :sparkles: `StorageModificationStrategy.eventSelected` can modify the b-program store when an event is selected, before any b-thread is interrupted or resumed. The other methods of the strategy are now optional. ([#258](https://github.com/bThink-BGU/BPjs/issues/258))
 * :arrow_up: Verification uses much less memory, since visited states and the states of the current path are kept as differences. `BProgramSnapshotVisitedStateStore.getStates()` and `ExecutionTrace.Entry.getState()` may now return a new copy on each call. ([#249](https://github.com/bThink-BGU/BPjs/issues/249), [#257](https://github.com/bThink-BGU/BPjs/issues/257))
-* :arrows_counterclockwise: Changes to `bp.store` are applied after an event is selected, just before b-threads are resumed. `StorageModificationStrategy` is called then, and storage conflicts are reported then. `BProgramSyncSnapshot.getDataStore()` does not include pending changes; `getNextDataStore()` does. ([#258](https://github.com/bThink-BGU/BPjs/issues/258))
 * :put_litter_in_its_place: Removed the `--full-state-storage` commandline switch.
 * :sparkles: `ExecutionTrace.Entry.getHotBThreadNames()` lets inspections check for hot b-threads without rebuilding states.
 * :sparkles: Snapshots, b-threads and functions can be saved without repeating the global scope: pass the result of `BProgramIO::captureBaseline` when saving and when loading. ([#248](https://github.com/bThink-BGU/BPjs/issues/248))

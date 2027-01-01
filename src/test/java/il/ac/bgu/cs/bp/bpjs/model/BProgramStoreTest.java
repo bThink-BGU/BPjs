@@ -24,20 +24,16 @@
 package il.ac.bgu.cs.bp.bpjs.model;
 
 import static il.ac.bgu.cs.bp.bpjs.TestUtils.traceEventNames;
+import il.ac.bgu.cs.bp.bpjs.BPjs;
 import il.ac.bgu.cs.bp.bpjs.analysis.DfsBProgramVerifier;
 import il.ac.bgu.cs.bp.bpjs.analysis.ExecutionTraceInspection;
-import il.ac.bgu.cs.bp.bpjs.analysis.ExecutionTraceInspections;
 import il.ac.bgu.cs.bp.bpjs.analysis.VerificationResult;
 import il.ac.bgu.cs.bp.bpjs.analysis.violations.DetectedSafetyViolation;
-import il.ac.bgu.cs.bp.bpjs.BPjs;
-import il.ac.bgu.cs.bp.bpjs.bprogramio.BProgramSyncSnapshotCloner;
 import il.ac.bgu.cs.bp.bpjs.execution.BProgramRunner;
 import il.ac.bgu.cs.bp.bpjs.execution.jsproxy.MapProxy;
 import il.ac.bgu.cs.bp.bpjs.execution.listeners.BProgramRunnerListenerAdapter;
 import il.ac.bgu.cs.bp.bpjs.execution.listeners.InMemoryEventLoggingListener;
 import il.ac.bgu.cs.bp.bpjs.execution.listeners.PrintBProgramRunnerListener;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -48,8 +44,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
-import static java.util.stream.Collectors.toSet;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -234,48 +228,13 @@ public class BProgramStoreTest {
     /** As in {@link #lastLeg_run()}: changes a b-thread makes after its last sync are applied. */
     @Test
     public void lastLeg_dfs() throws Exception {
-        final AtomicInteger ended = new AtomicInteger();
-        DfsBProgramVerifier vfr = new DfsBProgramVerifier();
-        vfr.addInspection( ExecutionTraceInspection.named("linear", (t) -> {
-            if ( t.getLastState().noBThreadsLeft() ) {
-                ended.incrementAndGet();
-                assertEquals( List.of("A","B","C","D"), traceEventNames(t) );
-            }
-            return Optional.empty();
-        }));
-        
-        VerificationResult res = vfr.verify(new ResourceBProgram("bp_store/bpStore_lastLegChanges.js"));
-        assertFalse( res.isViolationFound() );
-        assertEquals( 1, ended.get() );
+        VerificationResult res = verifyTrace( new ResourceBProgram("bp_store/bpStore_lastLegChanges.js"), List.of("A","B","C","D") );
         assertEquals( 5, res.getScannedStatesCount() );
     }
-        @Test
-    public void changesAreAppliedAfterEventSelection() {
-        List<String> log = Collections.synchronizedList(new ArrayList<>());
-        BProgram sut = new StringBProgram(
-            "bp.registerBThread('t', function () {" +
-            "  bp.store.put('k', 'v');" +
-            "  bp.sync({request: bp.Event('a')});" +
-            "  bp.sync({request: bp.Event(bp.store.get('k'))});" +
-            "});");
-        sut.setStorageModificationStrategy(onChanges( updates -> {
-            if ( !updates.isEmpty() ) log.add("changes " + updates.keySet());
-        }));
-        BProgramRunner rnr = new BProgramRunner(sut);
-        rnr.addListener( new BProgramRunnerListenerAdapter() {
-            @Override
-            public void eventSelected(BProgram bp, BEvent event) {
-                log.add(event.getName());
-            }
-        });
-        rnr.run();
-        
-        assertEquals( List.of("a", "changes [k]", "v"), log );
-    }
     
-    /** States are compared by the store their changes lead to, so the order of the changes does not matter. */
+    /** States differ only by the store, so the order of the changes does not matter. */
     @Test
-    public void pendingChangesDoNotAddStates() throws Exception {
+    public void independentChangesDoNotAddStates() throws Exception {
         VerificationResult res = new DfsBProgramVerifier().verify(new StringBProgram(
             "[0, 1, 2, 3].forEach(function (k) { bp.registerBThread('t' + k, function () {" +
             "  while (true) {" +
@@ -286,191 +245,106 @@ public class BProgramStoreTest {
         assertEquals( 1024, res.getScannedEdgesCount() );
     }
     
+    /** The second b-thread sleeps while the first event is selected. */
+    private static final String READERS =
+        "bp.registerBThread('t', function () {" +
+        "  bp.sync({request: bp.Event('a')});" +
+        "  bp.sync({request: bp.Event('after ' + bp.store.get('last'))});" +
+        "});" +
+        "bp.registerBThread('sleeper', function () {" +
+        "  bp.sync({waitFor: bp.Event('after a')});" +
+        "  bp.sync({request: bp.Event('then ' + bp.store.get('last'))});" +
+        "});";
+    
     @Test
-    public void pendingChangesDoNotAddStatesWithAStrategy() throws Exception {
-        BProgram sut = new StringBProgram(
-            "[0, 1].forEach(function (k) { bp.registerBThread('t' + k, function () {" +
-            "  while (true) {" +
-            "    bp.sync({request: bp.Event('e' + k)});" +
-            "    bp.store.put('k' + k, ((bp.store.get('k' + k) || 0) + 1) % 3);" +
-            "  } }); });");
-        sut.setStorageModificationStrategy(onChanges( updates -> {} ));
-        VerificationResult res = new DfsBProgramVerifier().verify(sut);
-        assertEquals( 16, res.getScannedStatesCount() );
-        assertEquals( 32, res.getScannedEdgesCount() );
+    public void eventModificationsAreSeenByBThreads_run() {
+        AtomicInteger calls = new AtomicInteger();
+        BProgram sut = new StringBProgram(READERS);
+        sut.setStorageModificationStrategy(recordingLastEvent(calls));
+        BProgramRunner rnr = new BProgramRunner(sut);
+        var evtListener = rnr.addListener(new InMemoryEventLoggingListener());
+        rnr.run();
+        
+        assertEquals( List.of("a", "after a", "then after a"), evtListener.eventNames() );
+        assertEquals( 3, calls.get() );
     }
     
-    /** Once per event, in runs and in verification. */
     @Test
-    public void strategyIsCalledOncePerEvent() throws Exception {
-        String code = "bp.registerBThread('t', function () {" +
-            "  bp.sync({request: bp.Event('a')});" +
-            "  bp.sync({request: bp.Event('b')});" +
-            "  bp.ASSERT(bp.store.get('calls') == 2, 'calls: ' + bp.store.get('calls'));" +
-            "});";
-        for ( boolean isRun : new boolean[]{true, false} ) {
-            BProgram sut = new StringBProgram(code);
-            sut.setStorageModificationStrategy(new StorageModificationStrategy() {
-                @Override
-                public StorageConsolidationResult.Success incomingModifications(StorageConsolidationResult.Success modifications, BProgramSyncSnapshot bpss, Set<BThreadSyncSnapshot> nextRoundBThreads) {
-                    int calls = ((Number) bpss.getDataStore().getOrDefault("calls", 0)).intValue();
-                    modifications.getUpdates().put("calls", new MapProxy.PutValue<>(calls + 1));
-                    return modifications;
-                }
-
-                @Override
-                public StorageConsolidationResult resolve(StorageConsolidationResult.Conflict conflict, BProgramSyncSnapshot bpss, Set<BThreadSyncSnapshot> nextRoundBThreads) {
-                    return conflict;
-                }
-            });
-            if ( isRun ) {
-                BProgramRunner rnr = new BProgramRunner(sut);
-                rnr.run();
-                assertFalse( rnr.hasFailedAssertion() );
-            } else {
-                assertFalse( new DfsBProgramVerifier().verify(sut).isViolationFound() );
-            }
+    public void eventModificationsAreSeenByBThreads_dfs() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        BProgram sut = new StringBProgram(READERS);
+        sut.setStorageModificationStrategy(recordingLastEvent(calls));
+        VerificationResult res = verifyTrace( sut, List.of("a", "after a", "then after a") );
+        
+        assertEquals( 4, res.getScannedStatesCount() );
+        assertEquals( 3, calls.get() ); // once per edge
+    }
+    
+    /** The modifications of the event are applied first, and then those of the b-threads it resumed. */
+    @Test
+    public void eventModificationsPrecedeThoseOfBThreads() throws Exception {
+        ExecutorService exSvc = BPjs.getExecutorServiceMaker().borrowWithName("BProgramStoreTest");
+        try {
+            StorageModificationStrategy sms = recordingLastEvent(new AtomicInteger());
+            BProgramSyncSnapshot start = new StringBProgram(
+                "bp.registerBThread('t', function () {" +
+                "  bp.sync({request: bp.Event('a')});" +
+                "  bp.store.put('last', bp.store.get('last') + '+t');" +
+                "  bp.sync({request: bp.Event('b')});" +
+                "});").setup().start(exSvc, sms);
+            BProgramSyncSnapshot next = start.triggerEvent(new BEvent("a"), exSvc, List.of(), sms);
+            
+            assertEquals( "a+t", next.getDataStore().get("last").toString() );
+            assertFalse( "the triggered state is not changed", start.getDataStore().containsKey("last") );
+        } finally {
+            BPjs.getExecutorServiceMaker().returnService(exSvc);
         }
     }
     
-    private static final String CONFLICT =
-        "['p', 'q'].forEach(function (n) { bp.registerBThread(n, function () {" +
-        "  bp.store.put('c', n);" +
-        "  bp.sync(STATEMENT); }); });";
-    
+    /** The modifications of an event are part of the state it leads to. */
     @Test
-    public void conflictIsFoundOnceAnEventIsSelected() throws Exception {
-        String code = CONFLICT.replace("STATEMENT", "{request: bp.Event('a')}");
-        BProgramRunner rnr = new BProgramRunner(new StringBProgram(code));
-        var events = rnr.addListener(new InMemoryEventLoggingListener());
-        rnr.run();
-        assertTrue( rnr.getFailedAssertion() instanceof StorageConflictViolation );
-        assertEquals( List.of("a"), events.eventNames() );
-        
-        VerificationResult res = new DfsBProgramVerifier().verify(new StringBProgram(code));
-        assertEquals( List.of("a"), traceEventNames(res.getViolation().get().getCounterExampleTrace()) );
-    }
-    
-    @Test
-    public void conflictBeforeExternalEventIsFoundWhenItArrives() {
-        BProgram sut = new StringBProgram(CONFLICT.replace("STATEMENT", "{waitFor: bp.Event('ext')}"));
-        sut.setWaitForExternalEvents(true);
-        BProgramRunner rnr = new BProgramRunner(sut);
-        var events = rnr.addListener(new InMemoryEventLoggingListener());
-        rnr.addListener( new BProgramRunnerListenerAdapter() {
+    public void eventModificationsAreVerified() throws Exception {
+        BProgram sut = new StringBProgram(
+            "bp.registerBThread('t', function () { while (true) bp.sync({request: bp.Event('inc')}); });");
+        sut.setStorageModificationStrategy(new StorageModificationStrategy() {
             @Override
-            public void superstepDone(BProgram bp) {
-                bp.enqueueExternalEvent(new BEvent("ext"));
+            public StorageConsolidationResult.Success eventSelected(BEvent event, BProgramSyncSnapshot bpss) {
+                int n = ((Number) bpss.getDataStore().getOrDefault("n", 0)).intValue();
+                return new StorageConsolidationResult.Success(Map.of("n", new MapProxy.PutValue<>((n + 1) % 3)));
             }
         });
-        rnr.run();
-        assertTrue( rnr.getFailedAssertion() instanceof StorageConflictViolation );
-        assertEquals( List.of("ext"), events.eventNames() );
-    }
-    
-    @Test
-    public void conflictWithoutAnotherEventIsIgnored() throws Exception {
-        String code = CONFLICT.replace("STATEMENT", "{waitFor: bp.Event('a')}");
-        BProgramRunner rnr = new BProgramRunner(new StringBProgram(code));
-        rnr.run();
-        assertFalse( rnr.hasFailedAssertion() );
+        VerificationResult res = new DfsBProgramVerifier().verify(sut);
         
-        DfsBProgramVerifier vfr = new DfsBProgramVerifier();
-        vfr.addInspection(ExecutionTraceInspections.FAILED_ASSERTIONS);
-        assertFalse( vfr.verify(new StringBProgram(code)).isViolationFound() );
+        assertEquals( 4, res.getScannedStatesCount() ); // no n, and then 1, 2, and 0
+        assertEquals( 4, res.getScannedEdgesCount() );
     }
     
-    /** A strategy may treat two changes differently even if they lead to the same store. */
-    @Test
-    public void changesSeenByAStrategyAreCompared() throws Exception {
-        for ( int i=0; i<10; i++ ) { // the verifier tries events in random order
-            BProgram sut = new StringBProgram(
-                "bp.store.put('x', 1);" +
-                "bp.registerBThread('t', function () {" +
-                "  var e = bp.sync({request: [bp.Event('write'), bp.Event('skip')]});" +
-                "  if (e.name == 'write') bp.store.put('x', 1);" +
-                "  e = null;" +
-                "  bp.sync({request: bp.Event('a')});" +
-                "  bp.ASSERT(!bp.store.has('written'), 'written');" +
-                "});");
-            sut.setStorageModificationStrategy(onChanges( updates -> {
-                if ( updates.containsKey("x") ) updates.put("written", new MapProxy.PutValue<>(true));
-            }));
-            assertTrue( new DfsBProgramVerifier().verify(sut).isViolationFound() );
-        }
-    }
-    
-    /** Also if one of the b-threads is done, and so it is not part of the saved state. */
-    @Test
-    public void conflictSurvivesCopying() throws Exception {
-        ExecutorService exSvc = BPjs.getExecutorServiceMaker().borrowWithName("BProgramStoreTest");
-        try {
-            for ( String code : List.of(
-                    CONFLICT.replace("STATEMENT", "{request: bp.Event('a')}"),
-                    "bp.registerBThread('p', function () { bp.store.put('c', 'p'); });" +
-                    "bp.registerBThread('q', function () { bp.store.put('c', 'q'); bp.sync({request: bp.Event('a')}); });") ) {
-                BProgramSyncSnapshot state = new StringBProgram(code).setup().start(exSvc, StorageModificationStrategy.PASSTHROUGH);
-                BProgramSyncSnapshot copy = BProgramSyncSnapshotCloner.clone(state);
-                assertEquals( code, state, copy );
-                
-                StorageConsolidationResult.Conflict conflict = (StorageConsolidationResult.Conflict) copy.getStoreChanges();
-                assertEquals( Set.of("p", "q"), conflict.conflicts.get("c").keySet().stream().map(BThreadSyncSnapshot::getName).collect(toSet()) );
-                assertTrue( copy.triggerEvent(new BEvent("a"), exSvc, List.of(), StorageModificationStrategy.PASSTHROUGH)
-                                .getViolationTag() instanceof StorageConflictViolation );
-            }
-        } finally {
-            BPjs.getExecutorServiceMaker().returnService(exSvc);
-        }
-    }
-    
-    /** Both changes lead to the same store, but a strategy may tell them apart. */
-    @Test
-    public void pendingChangesAreComparedOnlyForStrategies() throws Exception {
-        ExecutorService exSvc = BPjs.getExecutorServiceMaker().borrowWithName("BProgramStoreTest");
-        try {
-            for ( StorageModificationStrategy sms : List.of(StorageModificationStrategy.PASSTHROUGH, onChanges(updates -> {})) ) {
-                BProgram sut = new StringBProgram(
-                    "bp.store.put('x', 1);" +
-                    "bp.registerBThread('t', function () {" +
-                    "  var e = bp.sync({request: [bp.Event('write'), bp.Event('skip')]});" +
-                    "  if (e.name == 'write') bp.store.put('x', 1);" +
-                    "  e = null;" +
-                    "  bp.sync({request: bp.Event('a')});" +
-                    "});");
-                sut.setStorageModificationStrategy(sms);
-                BProgramSyncSnapshot start = sut.setup().start(exSvc, sms);
-                BProgramSyncSnapshot written = BProgramSyncSnapshotCloner.clone(start).triggerEvent(new BEvent("write"), exSvc, List.of(), sms);
-                BProgramSyncSnapshot skipped = BProgramSyncSnapshotCloner.clone(start).triggerEvent(new BEvent("skip"), exSvc, List.of(), sms);
-                assertEquals( written, BProgramSyncSnapshotCloner.clone(written) );
-                assertEquals( sms == StorageModificationStrategy.PASSTHROUGH, written.equals(skipped) );
-            }
-        } finally {
-            BPjs.getExecutorServiceMaker().returnService(exSvc);
-        }
-    }
-    
-    @Test
-    public void repeatedRemovalIsTheSameState() throws Exception {
-        BProgram sut = new StringBProgram(
-            "bp.registerBThread('t', function () {" +
-            "  while (true) { bp.store.remove('k'); bp.sync({request: bp.Event('a')}); } });");
-        sut.setStorageModificationStrategy(onChanges( updates -> {} ));
-        assertEquals( 1, new DfsBProgramVerifier().verify(sut).getScannedStatesCount() );
-    }
-    
-    private static StorageModificationStrategy onChanges( Consumer<Map<String, MapProxy.Modification<Object>>> action ) {
+    /** Puts the name of each selected event in the store, under {@code last}. */
+    private static StorageModificationStrategy recordingLastEvent(AtomicInteger calls) {
         return new StorageModificationStrategy() {
             @Override
-            public StorageConsolidationResult.Success incomingModifications(StorageConsolidationResult.Success modifications, BProgramSyncSnapshot bpss, Set<BThreadSyncSnapshot> nextRoundBThreads) {
-                action.accept(modifications.getUpdates());
-                return modifications;
-            }
-
-            @Override
-            public StorageConsolidationResult resolve(StorageConsolidationResult.Conflict conflict, BProgramSyncSnapshot bpss, Set<BThreadSyncSnapshot> nextRoundBThreads) {
-                return conflict;
+            public StorageConsolidationResult.Success eventSelected(BEvent event, BProgramSyncSnapshot bpss) {
+                calls.incrementAndGet();
+                return new StorageConsolidationResult.Success(Map.of("last", new MapProxy.PutValue<>(event.getName())));
             }
         };
+    }
+    
+    /** Verifies that {@code sut} has no violation, and a single trace that ends: {@code expected}. */
+    private static VerificationResult verifyTrace(BProgram sut, List<String> expected) throws Exception {
+        AtomicInteger ended = new AtomicInteger();
+        DfsBProgramVerifier vfr = new DfsBProgramVerifier();
+        vfr.addInspection( ExecutionTraceInspection.named("ended", (t) -> {
+            if ( t.getLastState().noBThreadsLeft() ) {
+                ended.incrementAndGet();
+                assertEquals( expected, traceEventNames(t) );
+            }
+            return Optional.empty();
+        }));
+        VerificationResult res = vfr.verify(sut);
+        assertFalse( res.isViolationFound() );
+        assertEquals( 1, ended.get() );
+        return res;
     }
     
 }

@@ -25,14 +25,27 @@ package il.ac.bgu.cs.bp.bpjs.model;
 
 import il.ac.bgu.cs.bp.bpjs.model.StorageConsolidationResult.Conflict;
 import il.ac.bgu.cs.bp.bpjs.model.StorageConsolidationResult.Success;
+import java.util.Map;
 import java.util.Set;
 
 /**
- * A strategy that handles modifications to a b-program's data store. It is called
- * after an event is selected, and before b-threads are interrupted or resumed.
+ * A strategy that handles modifications to a b-program's data store.
  * @author michael
  */
 public interface StorageModificationStrategy {
+    
+    /**
+     * An event was selected. The returned modifications are applied to the store
+     * before any b-thread is interrupted or resumed, so all b-threads see them.
+     * Modifications made by the resumed b-threads are applied after them.
+     * 
+     * @param event the selected event.
+     * @param bpss the b-program sync snapshot the event was selected in.
+     * @return The modifications to apply. By default, none.
+     */
+    default Success eventSelected( BEvent event, BProgramSyncSnapshot bpss ) {
+        return new Success(Map.of());
+    }
     
     /**
      * A set of modifications are requested to be applied to {@code bpss}'s storage.
@@ -41,31 +54,35 @@ public interface StorageModificationStrategy {
      * This method may modify the requested changes as needed.
      * 
      * @param modifications The modifications requested to be applied.
-     * @param bpss the b-program sync snapshot the event was selected in.
-     * @param nextRoundBThreads The b-threads of {@code bpss}. Modifiable: b-threads removed from it do not continue.
+     * @param bpss the b-program sync snapshot the sync cycle started from.
+     * @param nextRoundBThreads The set of b-threads that will take part in the b-program's future cycles (including blocked ones). Modifiable.
      * @return A set of (possibly modified) modifications to be applied to the store.
      */
-    StorageConsolidationResult.Success incomingModifications(
+    default Success incomingModifications(
         Success modifications,
         BProgramSyncSnapshot bpss, 
         Set<BThreadSyncSnapshot> nextRoundBThreads
-    );
+    ) {
+        return modifications;
+    }
         
     /**
      * A chance to resolve a modification conflict. This conflict since some b-thread modification requests
      * do not agree with each other.
      * 
      * @param conflict The conflict description
-     * @param bpss the b-program sync snapshot the event was selected in.
-     * @param nextRoundBThreads The b-threads of {@code bpss}. Modifiable: b-threads removed from it do not continue.
+     * @param bpss the b-program sync snapshot the sync cycle started from.
+     * @param nextRoundBThreads The set of b-threads that will take part in the b-program's future cycles (including blocked ones). Modifiable.
      * @return A resolved conflict (using {@link il.ac.bgu.cs.bp.bpjs.model.StorageConsolidationResult.Success}), or a {@code Conflict}.
      * @see il.ac.bgu.cs.bp.bpjs.model.StorageConsolidationResult.Success
      */
-    StorageConsolidationResult resolve(
+    default StorageConsolidationResult resolve(
         Conflict conflict, 
         BProgramSyncSnapshot bpss,
         Set<BThreadSyncSnapshot> nextRoundBThreads
-    );
+    ) {
+        return conflict;
+    }
     
     /**
     * A default implementation of {@code StorageModificationStrategy}. Does not modify values 
@@ -73,17 +90,6 @@ public interface StorageModificationStrategy {
     * 
     * @author michael
     */
-    public final StorageModificationStrategy PASSTHROUGH = new StorageModificationStrategy(){
-
-        @Override
-        public Success incomingModifications(Success modifications, BProgramSyncSnapshot bpss, Set<BThreadSyncSnapshot> nextRoundBThreads) {
-            return modifications;
-        }
-
-        @Override
-        public StorageConsolidationResult resolve(Conflict conflict, BProgramSyncSnapshot bpss, Set<BThreadSyncSnapshot> nextRoundBThreads) {
-            return conflict;
-        }
-    };
+    public final StorageModificationStrategy PASSTHROUGH = new StorageModificationStrategy(){};
 
 }

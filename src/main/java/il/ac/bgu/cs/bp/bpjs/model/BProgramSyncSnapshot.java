@@ -10,7 +10,6 @@ import il.ac.bgu.cs.bp.bpjs.execution.tasks.ResumeBThread;
 import il.ac.bgu.cs.bp.bpjs.execution.tasks.StartBThread;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -50,9 +49,6 @@ public class BProgramSyncSnapshot {
     private final BProgram bprog;
     private final Set<BThreadSyncSnapshot> threadSnapshots;
     private final Map<String, Object> dataStore;
-    /** Changes made by b-threads on their way to this state. Applied once an event is selected. */
-    private final StorageConsolidationResult storeChanges;
-    private Map<String, Object> nextDataStore;
     private final List<BEvent> externalEvents;
     private final AtomicReference<SafetyViolationTag> violationTag = new AtomicReference<>();
     private int hashCodeCache = Integer.MIN_VALUE;
@@ -86,34 +82,18 @@ public class BProgramSyncSnapshot {
     public BProgramSyncSnapshot(BProgram aBProgram, Set<BThreadSyncSnapshot> someThreadSnapshots,
                                  Map<String, Object> aDataStore,
                                 List<BEvent> someExternalEvents, SafetyViolationTag aViolationRecord ) {
-        this(aBProgram, someThreadSnapshots, aDataStore, someExternalEvents, aViolationRecord, new Success(new HashMap<>()));
-    }
-    
-    /**
-     * @param aBProgram           the b-program
-     * @param someThreadSnapshots its b-threads
-     * @param aDataStore          the store, before {@code someStoreChanges}
-     * @param someExternalEvents  the external event queue
-     * @param aViolationRecord    the violation found, or {@code null}
-     * @param someStoreChanges    store changes to apply once an event is selected
-     */
-    public BProgramSyncSnapshot(BProgram aBProgram, Set<BThreadSyncSnapshot> someThreadSnapshots,
-                                Map<String, Object> aDataStore,
-                                List<BEvent> someExternalEvents, SafetyViolationTag aViolationRecord,
-                                StorageConsolidationResult someStoreChanges ) {
-        storeChanges = someStoreChanges;
         threadSnapshots = someThreadSnapshots;
         dataStore = aDataStore;
         externalEvents = someExternalEvents;
         bprog = aBProgram;
         violationTag.set(aViolationRecord);
         
-        threadSnapshots.forEach( ts -> ts.setBaseStore(getNextDataStore()) );
+        threadSnapshots.forEach( ts -> ts.setBaseStore(dataStore) );
     }
     
     public BProgramSyncSnapshot copyWith( List<BEvent> updatedExternalEvents ) {
         return new BProgramSyncSnapshot(bprog, threadSnapshots, dataStore,
-                                    updatedExternalEvents, violationTag.get(), storeChanges);
+                                    updatedExternalEvents, violationTag.get());
     }
 
     /**
@@ -121,7 +101,7 @@ public class BProgramSyncSnapshot {
      * {@code bp.sync}. 
      * 
      * @param exSvc the executor service that will advance the threads.
-     * @param sms Not used. Storage changes are handled by {@link #triggerEvent}.
+     * @param sms The strategy to use when consolidating storage changes.
      * @return A snapshot of the program at the first {@code bp.sync}.
      * @throws java.lang.InterruptedException (since it's a blocking call)
      */
@@ -140,12 +120,12 @@ public class BProgramSyncSnapshot {
         List<BEvent> nextExternalEvents = new ArrayList<>(getExternalEvents());
         nextExternalEvents.addAll( bprog.drainEnqueuedExternalEvents() );
                 
-        return createNextSnapshot(nextRound, nextExternalEvents);
+        return createNextSnapshot(nextRound, nextExternalEvents, sms);
     }
 
     /**
-     * Runs the program from the snapshot, triggering the passed event. Pending
-     * storage changes are applied first. If they conflict, no b-thread is resumed.
+     * Runs the program from the snapshot, triggering the passed event. First,
+     * {@code sms} may modify the store for the event.
      * @param exSvc     The executor service that will advance the threads.
      * @param anEvent   The event selected.
      * @param listeners Will be informed in case of b-thread interrupts.
@@ -161,13 +141,15 @@ public class BProgramSyncSnapshot {
     	triggered = true;
         listeners.forEach(l->l.eventSelected(bprog, anEvent));
 
-        BProgramSyncSnapshot updated = ( storeChanges == StorageConsolidationResult.ALREADY_APPLIED ) ? this : applyStoreChanges(sms);
-        return ( updated.getViolationTag() instanceof StorageConflictViolation ) 
-                    ? updated : updated.resumeBThreads(anEvent, exSvc, listeners);
+        Success modifications = sms.eventSelected(anEvent, this);
+        logChanges(modifications);
+        BProgramSyncSnapshot updated = modifications.updates.isEmpty() ? this
+            : new BProgramSyncSnapshot(bprog, threadSnapshots, modifications.apply(dataStore), externalEvents, violationTag.get());
+        return updated.resumeBThreads(anEvent, exSvc, listeners, sms);
     }
     
     /** Interrupts and resumes b-threads by the event, and waits until they reach their next sync. */
-    private BProgramSyncSnapshot resumeBThreads(BEvent anEvent, ExecutorService exSvc, Iterable<BProgramRunnerListener> listeners) throws InterruptedException, BPjsRuntimeException {
+    private BProgramSyncSnapshot resumeBThreads(BEvent anEvent, ExecutorService exSvc, Iterable<BProgramRunnerListener> listeners, StorageModificationStrategy sms) throws InterruptedException, BPjsRuntimeException {
         Set<BThreadSyncSnapshot> resumingThisRound = new HashSet<>(threadSnapshots.size());
         Set<BThreadSyncSnapshot> sleepingThisRound = new HashSet<>(threadSnapshots.size());
         List<BEvent> nextExternalEvents = new ArrayList<>(getExternalEvents());
@@ -233,51 +215,41 @@ public class BProgramSyncSnapshot {
         // carry over BThreads that did not advance this round to next round.
         nextRound.addAll(sleepingThisRound);
 
-        return createNextSnapshot(nextRound, nextExternalEvents);
+        return createNextSnapshot(nextRound, nextExternalEvents, sms);
     }
     
-    /** Creates the snapshot of the next sync. It keeps the store changes of all b-threads, not applied yet. */
-    private BProgramSyncSnapshot createNextSnapshot(Set<BThreadSyncSnapshot> nextRound, List<BEvent> nextExternalEvents) {
-        StorageConsolidationResult changes = new MapProxyConsolidator().consolidate(nextRound);
-        nextRound.forEach( BThreadSyncSnapshot::clearStorageModifications ); // now kept by the new snapshot
+    private BProgramSyncSnapshot createNextSnapshot(Set<BThreadSyncSnapshot> nextRound, List<BEvent> nextExternalEvents, StorageModificationStrategy sms) {
+        // consolidate changes
+        MapProxyConsolidator mpc = new MapProxyConsolidator();
+        StorageConsolidationResult mpcRes = mpc.consolidate(nextRound);
         
-        // Without b-threads that are done, but submitted some storage modifications. The others may have become equal.
-        Set<BThreadSyncSnapshot> continuing = nextRound.stream().filter(BThreadSyncSnapshot::canContinue).collect(toSet());
-        return new BProgramSyncSnapshot(bprog, continuing, dataStore, nextExternalEvents, violationTag.get(), changes);
+        if ( mpcRes instanceof Conflict ) {
+            mpcRes = sms.resolve((Conflict) mpcRes, this, nextRound);
+        }
+        
+        // remove b-threads that are done, but submitted some storage modifications.
+        nextRound = nextRound.stream().filter(BThreadSyncSnapshot::canContinue).collect(toSet());
+        
+        if ( mpcRes instanceof Success ) {
+            Success success = (Success)mpcRes;
+            success = sms.incomingModifications(success, this, nextRound);
+            logChanges(success);
+            Map<String, Object> updatedStore = success.apply(dataStore);
+            nextRound.forEach( ts -> ts.clearStorageModifications() ); // changes were applied, so can be reset.
+            nextRound = new HashSet<>(nextRound); // b-threads may have become equal.
+            return new BProgramSyncSnapshot(bprog, nextRound, updatedStore, nextExternalEvents, violationTag.get());
+            
+        } else {
+            Conflict conflict = (Conflict) mpcRes;
+            return new BProgramSyncSnapshot(bprog, nextRound, dataStore, nextExternalEvents, new StorageConflictViolation(conflict, "Storage conflict: " + conflict.toString()));
+        }
     }
     
-    /** @return this state with an updated store, or with a violation if the changes conflict. */
-    private BProgramSyncSnapshot applyStoreChanges(StorageModificationStrategy sms) {
-        Set<BThreadSyncSnapshot> bthreads = new HashSet<>(threadSnapshots);
-        StorageConsolidationResult changes = storeChanges;
-        if ( changes instanceof Conflict ) {
-            changes = sms.resolve((Conflict) changes, this, bthreads);
-        }
-        if ( changes instanceof Conflict ) {
-            return new BProgramSyncSnapshot(bprog, bthreads, dataStore, externalEvents, 
-                new StorageConflictViolation((Conflict) changes, "Storage conflict: " + changes));
-        }
-        
-        Success success = sms.incomingModifications((Success) changes, this, bthreads);
-        if ( bprog.getLogLevel().compareTo(BpLog.LogLevel.Fine) >= 0 && !success.updates.isEmpty() ) {
+    private void logChanges(Success changes) {
+        if ( bprog.getLogLevel().compareTo(BpLog.LogLevel.Fine) >= 0 && !changes.updates.isEmpty() ) {
             bprog.getLogger().fine("Store changes:");
-            success.updates.forEach( (String k,MapProxy.Modification<Object> m) -> bprog.getLogger().fine("{0}:\t {1}", k, m));
+            changes.updates.forEach( (String k,MapProxy.Modification<Object> m) -> bprog.getLogger().fine("{0}:\t {1}", k, m));
         }
-        return new BProgramSyncSnapshot(bprog, bthreads, success.apply(dataStore), externalEvents, violationTag.get(),
-            StorageConsolidationResult.ALREADY_APPLIED);
-    }
-    
-    /**
-     * Applies the store changes now, rather than once an event is selected. The
-     * result does not depend on the event, so verification does this when it
-     * reaches a state. This way, states are compared by their updated store.
-     * 
-     * @param sms A strategy for handling storage modifications. It is not called again for this state.
-     * @return the updated state, or {@code this} if the changes conflict.
-     */
-    public BProgramSyncSnapshot withStoreChangesApplied(StorageModificationStrategy sms) {
-        BProgramSyncSnapshot updated = applyStoreChanges(sms);
-        return ( updated.getViolationTag() instanceof StorageConflictViolation ) ? this : updated;
     }
     
     private void handleInterrupts(BEvent anEvent, Iterable<BProgramRunnerListener> listeners, BProgram bprog, Context ctxt) {
@@ -353,30 +325,8 @@ public class BProgramSyncSnapshot {
         return violationTag.get();
     }
 
-    /**
-     * @return the store, without the changes b-threads made on their way to this state.
-     * In states reached by verification, non-conflicting changes are already applied.
-     * @see #getNextDataStore()
-     */
     public Map<String, Object> getDataStore() {
         return dataStore;
-    }
-    
-    /**
-     * @return the store b-threads will see once an event is selected, unless the
-     * {@link StorageModificationStrategy} changes it. Conflicting changes are not included.
-     */
-    public Map<String, Object> getNextDataStore() {
-        if ( nextDataStore == null ) {
-            boolean updated = (storeChanges instanceof Success) && !((Success) storeChanges).updates.isEmpty();
-            nextDataStore = updated ? ((Success) storeChanges).apply(dataStore) : dataStore;
-        }
-        return nextDataStore;
-    }
-    
-    /** @return changes to the store that will be applied once an event is selected. */
-    public StorageConsolidationResult getStoreChanges() {
-        return storeChanges;
     }
     
     /**
@@ -452,15 +402,9 @@ public class BProgramSyncSnapshot {
         if ( hashCodeCache == Integer.MIN_VALUE  ) {
             hashCodeCache = 37*(threadSnapshots.hashCode() + 
                             externalEvents.hashCode() + 
-                            ScriptableUtils.jsHashCode(getNextDataStore())+1);
+                            ScriptableUtils.jsHashCode(dataStore)+1);
         }
         return hashCodeCache;
-    }
-
-    /** @return {@code false} if the future depends only on the store that the changes lead to. */
-    private boolean changesMatter() {
-        return storeChanges instanceof Conflict
-            || bprog.getStorageModificationStrategy() != StorageModificationStrategy.PASSTHROUGH;
     }
 
     @Override
@@ -487,13 +431,7 @@ public class BProgramSyncSnapshot {
             }
         }
         
-        if ( ! ScriptableUtils.jsMapEquals(getNextDataStore(), other.getNextDataStore()) ) return false;
-        if ( changesMatter() || other.changesMatter() ) {
-            boolean applied = storeChanges == StorageConsolidationResult.ALREADY_APPLIED;
-            if ( applied != (other.storeChanges == StorageConsolidationResult.ALREADY_APPLIED) ) return false;
-            if ( ! storeChanges.equals(other.storeChanges) ) return false;
-            if ( ! ScriptableUtils.jsMapEquals(getDataStore(), other.getDataStore()) ) return false;
-        }
+        if ( ! ScriptableUtils.jsMapEquals(getDataStore(), other.getDataStore()) ) return false;
         if ( ! getExternalEvents().equals(other.getExternalEvents()) ) return false;
         
         return Objects.equals(threadSnapshots, other.threadSnapshots);
