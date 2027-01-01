@@ -240,6 +240,31 @@ public class StrategyEventStepTest {
     }
 
     @Test
+    public void removedBThreadIsReportedAsRemovedAndNotAsDone() {
+        BProgram sut = new StringBProgram(
+            "function lateBody() { bp.sync({request: bp.Event('late')}); }" +
+            "bp.registerBThread('main', function () { bp.sync({request: bp.Event('go')}); });" +
+            "bp.registerBThread('victim', function () { bp.sync({waitFor: bp.Event('go')}); });");
+        sut.setStorageModificationStrategy(onEvent("go", (bpss, set) -> {
+            set.removeIf(bt -> bt.getName().equals("victim"));
+            register(bpss, "late", "lateBody");
+        }));
+        BProgramRunner rnr = new BProgramRunner(sut);
+        List<String> removed = recordRemovals(rnr);
+        List<String> done = new ArrayList<>();
+        rnr.addListener(new BProgramRunnerListenerAdapter() {
+            @Override
+            public void bthreadDone(BProgram bp, BThreadSyncSnapshot theBThread) {
+                done.add(theBThread.getName());
+            }
+        });
+        rnr.run();
+
+        assertEquals(List.of("victim"), removed);
+        assertEquals(List.of("main", "late"), done);
+    }
+
+    @Test
     public void failedAssertionFromJava_run() {
         assertFailedAssertionInRun(onEvent("go", (bpss, set) -> {
             throw new FailedAssertionException("boom");
@@ -318,6 +343,48 @@ public class StrategyEventStepTest {
                 call(next, "useStore");
             }
         });
+    }
+
+    /**
+     * {@code main} requests {@code go}, {@code next}, and then an event named after the store.
+     * The interrupt handler of {@code victim} copies {@code last} to {@code copy}.
+     */
+    private static final String HANDLER_USES_STORE =
+        "bp.registerBThread('main', function () {" +
+        "  bp.sync({request: bp.Event('go')});" +
+        "  bp.sync({request: bp.Event('next')});" +
+        "  bp.sync({request: bp.Event('copied ' + bp.store.get('copy'))});" +
+        "});" +
+        "bp.registerBThread('victim', function () {" +
+        "  bp.setInterruptHandler(function (e) {" +
+        "    handled.add(e.name + ' ' + bp.store.get('last'));" +
+        "    bp.store.put('copy', bp.store.get('last'));" +
+        "  });" +
+        "  bp.sync({waitFor: bp.Event('x')});" +
+        "});";
+
+    @Test
+    public void handlerOfRemovedBThreadReadsTheStepsModifications_run() {
+        Recorder handled = new Recorder();
+        runEvents(handlerProgram(handled));
+        assertEquals("go go;", handled.names());
+    }
+
+    @Test
+    public void handlerOfRemovedBThreadReadsTheStepsModifications_dfs() throws Exception {
+        Recorder handled = new Recorder();
+        verifySingleTrace(handlerProgram(handled), List.of("go", "next", "copied go"));
+        assertEquals("go go;", handled.names());
+    }
+
+    @Test
+    public void handlerChangesAreReadAfterTheNextSync_run() {
+        assertEquals(List.of("go", "next", "copied go"), runEvents(handlerProgram(new Recorder())));
+    }
+
+    @Test
+    public void handlerChangesAreReadAfterTheNextSync_dfs() throws Exception {
+        verifySingleTrace(handlerProgram(new Recorder()), List.of("go", "next", "copied go"));
     }
 
     @Test
@@ -630,6 +697,13 @@ public class StrategyEventStepTest {
             + "});");
         sut.putInGlobalScope("handled", handled);
         sut.setStorageModificationStrategy(removeVictim(false));
+        return sut;
+    }
+
+    private static BProgram handlerProgram(Recorder handled) {
+        BProgram sut = new StringBProgram(HANDLER_USES_STORE);
+        sut.putInGlobalScope("handled", handled);
+        sut.setStorageModificationStrategy(removeVictim(true));
         return sut;
     }
 
