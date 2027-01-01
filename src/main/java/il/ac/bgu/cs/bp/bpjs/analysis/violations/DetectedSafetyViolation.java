@@ -28,6 +28,7 @@ import il.ac.bgu.cs.bp.bpjs.model.SafetyViolationTag;
 
 /**
  * A violation of a safety property, detected during b-program analysis.
+ * TODO: change to "SafetyViolation", the "Detected" part is inconsistent with the rest of the class names, and is also implied by the fact that an instance exists.
  * 
  * @author michael
  */

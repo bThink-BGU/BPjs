@@ -52,9 +52,13 @@ If you use BPjs in an academic work, please consider citing it as:
 
 ## Change Log for the BPjs Library.
 
+### 2026-09
+
+* :arrows_counterclockwise: Java primitive types are exposed as primitive JS types. Rhino 1.9.1 changed that in certain cases, so this update changes it back.
+
 ### 2026-03
 
-* :arrow_up: Upgraded to Rhino 1.9.1. Now supporting modern JS structures, such as arrow functions for bthreads ([#240](https://github.com/bThink-BGU/BPjs/issues/240)).
+* :arrow_up: :tada: Upgraded to Rhino 1.9.1. Now supporting modern JS structures, such as arrow functions for bthreads ([#240](https://github.com/bThink-BGU/BPjs/issues/240)).
 
 [Earlier Changes](changelog-2025.md)
 
