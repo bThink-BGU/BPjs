@@ -225,7 +225,7 @@ public class BProgramJsProxy extends SyncStatementBuilder
      * @see #registerBThread(org.mozilla.javascript.Function)
      */
     public void registerBThread(String name, Object data, Function func) {
-        bProg.registerBThread(new BThreadSyncSnapshot(name, func, null, null, null, data, null));
+        bProg.registerBThread(new BThreadSyncSnapshot(name, func, null, null, null, data, new MapProxy<>(bProg.getStore())));
     }
 
     /**
