@@ -48,7 +48,7 @@ public class CompactPathTest {
             vfr.setVisitedStateStore(store);
             vfr.addInspection(ExecutionTraceInspection.named("path", trace -> {
                 List<ExecutionTrace.Entry> nodes = trace.getNodes();
-                if (nodes.size() > 2 && !trace.isCyclic()) {
+                if (nodes.size() > 3 && !trace.isCyclic()) { // in shorter paths, the search may still use node 1
                     assertFreed(new WeakReference<>(nodes.get(1).getState()));
                     assertSame(trace.getLastState(), trace.getLastState());
                     checked[0]++;
