@@ -39,6 +39,7 @@ final class ByteDelta {
         }
     }
 
+    /** Returns {@code target} as its difference from the base, in the format above. */
     byte[] encode(byte[] target) {
         return encode(target, new ArrayList<>());
     }
@@ -118,6 +119,7 @@ final class ByteDelta {
         return out.toByteArray();
     }
 
+    /** Returns how many bytes are equal, from {@code from} in the base and {@code pos} in the target. */
     private int matchLength(int from, byte[] target, int pos) {
         if (from < 0 || from >= base.length) {
             return 0;
