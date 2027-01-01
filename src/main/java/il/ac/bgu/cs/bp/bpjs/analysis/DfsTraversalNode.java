@@ -120,6 +120,7 @@ public class DfsTraversalNode {
         }
     }
 
+    /** Returns a new copy of the state, since only one event can be triggered from each copy. */
     private BProgramSyncSnapshot copyState() {
         if (saved == null || !saved.isSerialized()) {
             return BProgramSyncSnapshotCloner.clone(systemState);

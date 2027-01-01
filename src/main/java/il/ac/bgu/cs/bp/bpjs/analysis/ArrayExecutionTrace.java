@@ -68,6 +68,7 @@ public class ArrayExecutionTrace implements ExecutionTrace {
             hotBThreadNames = hotBThreadNames(aState);
         }
 
+        /** Called when the search goes deeper. From now on, the state is rebuilt when needed. */
         void release() {
             saved.pack();
             live = null;

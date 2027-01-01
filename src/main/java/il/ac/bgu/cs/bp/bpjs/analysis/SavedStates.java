@@ -42,6 +42,7 @@ class SavedStates {
             }
         }
 
+        /** Returns the serialized state. Only for states that can be serialized. */
         byte[] getBytes() {
             try {
                 return (bytes != null) ? bytes : archive.unpack(item);
@@ -79,6 +80,7 @@ class SavedStates {
         lastSnapshot = startState;
     }
 
+    /** Returns the compact form of a state, or keeps the state itself if it cannot be serialized. */
     State of(BProgramSyncSnapshot snapshot) {
         if (snapshot == lastSnapshot) return last;
         if (archive == null) {
@@ -107,6 +109,7 @@ class SavedStates {
     }
 
 
+    /** Adds the position and variables of each b-thread to the hash code of the state. */
     private static long hash(BProgramSyncSnapshot snapshot) {
         try (Context cx = BPjs.enterRhinoContext()) {
             long hash = snapshot.hashCode();

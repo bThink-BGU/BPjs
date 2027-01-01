@@ -15,6 +15,9 @@ import java.util.TreeMap;
  * it. Here, references are encoded separately, as differences from a prediction
  * based on the ones already seen. Works for any bytes. Immutable and thread-safe.
  *
+ * <p>For example, adding one object may increase all later references by 1. The
+ * first one is saved as a wrong prediction, and the rest are then predicted correctly.
+ *
  * <p>Format: length of the reference part, the reference part, and a
  * {@link ByteDelta} of the stream with its reference numbers zeroed. The
  * reference part is repeated [correct prediction count, zigzag error].
@@ -32,6 +35,7 @@ final class StreamDelta {
         contentDelta = new ByteDelta(withoutReferences(base));
     }
 
+    /** Returns {@code target} as its difference from the base, in the format above. */
     byte[] encode(byte[] target) {
         byte[] content = withoutReferences(target);
         List<int[]> copies = new ArrayList<>();
@@ -89,6 +93,7 @@ final class StreamDelta {
         return out;
     }
 
+    /** Returns a copy with zeroed reference numbers, so that the same content has the same bytes. */
     private static byte[] withoutReferences(byte[] stream) {
         byte[] out = stream.clone();
         for (int pos = nextReference(out, 0); pos >= 0; pos = nextReference(out, pos + REFERENCE_LENGTH)) {
@@ -99,6 +104,10 @@ final class StreamDelta {
         return out;
     }
 
+    /**
+     * Returns the position of the next reference, or -1. Other bytes may look like a reference.
+     * This is harmless, since encoding and decoding find the same ones.
+     */
     private static int nextReference(byte[] stream, int from) {
         for (int i = from; i + REFERENCE_LENGTH <= stream.length; i++) {
             if (stream[i] == 0x71 && stream[i + 1] == 0 && (stream[i + 2] & 0xFF) >= 0x7E) {
@@ -125,6 +134,10 @@ final class StreamDelta {
             copies = someCopies;
         }
 
+        /**
+         * Predicts the reference at {@code pos}. In a copied range, it is the one in the base, plus the
+         * shift of the closest lower reference. In new content, it is the previous reference.
+         */
         int predict(int pos) {
             while (nextCopy < copies.size() && copies.get(nextCopy)[0] + copies.get(nextCopy)[2] < pos + REFERENCE_LENGTH) {
                 nextCopy++;
@@ -139,6 +152,7 @@ final class StreamDelta {
             return predicted;
         }
 
+        /** Gets the actual reference after each prediction. Keeps its shift if the prediction was wrong. */
         void learn(int actual) {
             if (inBase >= 0 && actual != predicted) {
                 shifts.put(inBase, actual - inBase);

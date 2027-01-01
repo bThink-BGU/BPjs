@@ -13,6 +13,10 @@ import org.mozilla.javascript.JSDescriptor;
  * Makes copied JavaScript functions share the code of the original ones. The
  * stream holds positions in a table kept here, so only the same instance can
  * read it. Use a new instance for each copy. Not thread-safe.
+ *
+ * <p><b>Background:</b> Rhino keeps the code of a function in a {@code JSDescriptor}, which
+ * refers to its bytecode, an {@code InterpreterData}. Running the function does not change
+ * them, except for the case described in {@link #canStub}.
  */
 class SharedCodeStubber implements SerializationStubber {
 

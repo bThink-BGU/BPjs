@@ -340,6 +340,7 @@ public class BProgramIO {
         return scope;
     }
     
+    /** Writes a header, the store, the b-threads, and the external events. */
     private void writeSnapshot(BProgramSyncSnapshot bpss, Collection<BThreadSyncSnapshot> bthreads, BPJSStubOutputStream outs) throws IOException {
         outs.writeObject(new Header(bthreads.size(), bpss.getExternalEvents().size(), bpss.getViolationTag()));
 
@@ -356,6 +357,7 @@ public class BProgramIO {
         outs.writeObject(toSavedForm(bpss.getStoreChanges()));
     }
     
+    /** Reads what {@link #writeSnapshot} writes, in the same order. */
     private BProgramSyncSnapshot readSnapshot(BPJSStubInputStream in) throws IOException, ClassNotFoundException {
         Header header = (Header) in.readObject();
 
