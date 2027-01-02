@@ -102,6 +102,6 @@ public class BProgramSnapshotVisitedStateStore implements VisitedStateStore {
 
     @Override
     public String toString() {
-        return "[BProgramSnapshotVisitedStateStore visited:" + count + ']';
+        return "[BProgramSnapshotVisitedStateStore visitedStateCount:" + count + ']';
     }
 }

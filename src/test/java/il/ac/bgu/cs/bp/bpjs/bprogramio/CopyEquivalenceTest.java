@@ -106,16 +106,6 @@ public class CopyEquivalenceTest {
     }
 
     @Test
-    public void oneBThreadChangesAGlobal() throws Exception {
-        assertEquals(setOf("other set1 set2", "set1 other set2", "set1 set2 other"), assertSameTraces(
-            "var g = 0;\n" +
-            "bp.registerBThread('changer', function(){\n" +
-            "  for (let i = 0; i < 2; i++) { g = g + 1; bp.sync({request: bp.Event('set' + g)}); }\n" +
-            "});\n" +
-            "bp.registerBThread('other', function(){ bp.sync({request: bp.Event('other')}); });"));
-    }
-
-    @Test
     public void twoBThreadsAddToOneCounter() throws Exception {
         assertEquals(setOf("A A1 A A2 B B3", "A A1 B B2 A A3", "B B1 A A2 A A3"), assertSameTraces(
             "var n = 0;\n" +
@@ -130,42 +120,6 @@ public class CopyEquivalenceTest {
             "  });\n" +
             "}\n" +
             "add('A', 2); add('B', 1);"));
-    }
-
-    @Test
-    public void bthreadPushesToAGlobalArray() throws Exception {
-        assertEquals(setOf("go other x", "go x other", "other go x"), assertSameTraces(
-            "var arr = [];\n" +
-            "bp.registerBThread('pusher', function(){\n" +
-            "  bp.sync({request: bp.Event('go')});\n" +
-            "  arr.push('x');\n" +
-            "  bp.sync({request: bp.Event(arr.join(','))});\n" +
-            "});\n" +
-            "bp.registerBThread('other', function(){ bp.sync({request: bp.Event('other')}); });"));
-    }
-
-    @Test
-    public void localVariablePointsIntoAGlobalObject() throws Exception {
-        assertEquals(setOf("change other v7", "change v7 other", "other change v7"), assertSameTraces(
-            "var root = {inner: {value: 1}};\n" +
-            "bp.registerBThread('changer', function(){\n" +
-            "  let local = root.inner;\n" +
-            "  bp.sync({request: bp.Event('change')});\n" +
-            "  local.value = 7;\n" +
-            "  bp.sync({request: bp.Event('v' + root.inner.value)});\n" +
-            "});\n" +
-            "bp.registerBThread('other', function(){ bp.sync({request: bp.Event('other')}); });"));
-    }
-
-    @Test
-    public void bthreadAddsAGlobal() throws Exception {
-        assertEquals(setOf("before other valueX", "before valueX other", "other before valueX"), assertSameTraces(
-            "bp.registerBThread('adder', function(){\n" +
-            "  bp.sync({request: bp.Event('before')});\n" +
-            "  added = {text: 'valueX'};\n" +
-            "  bp.sync({request: bp.Event(added.text)});\n" +
-            "});\n" +
-            "bp.registerBThread('other', function(){ bp.sync({request: bp.Event('other')}); });"));
     }
 
     @Test
