@@ -215,7 +215,8 @@ public class BThreadSyncSnapshot implements Serializable {
               (!Objects.equals(bprogramStoreModifications,other.bprogramStoreModifications)) ) return false;
         
         if (continuation == null) {
-            return (other.continuation == null) && entryPoint.equals(other.entryPoint);
+            // A snapshot that only holds the store changes of a b-thread that ended has no entry point.
+            return (other.continuation == null) && Objects.equals(entryPoint, other.entryPoint);
         } else {
             if (other.getContinuation() == null) return false;
             try {

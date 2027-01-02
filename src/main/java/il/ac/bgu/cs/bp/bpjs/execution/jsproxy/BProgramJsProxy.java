@@ -56,8 +56,36 @@ public class BProgramJsProxy extends SyncStatementBuilder
     private static final ThreadLocal<BThreadData> CURRENT_BTHREAD = new ThreadLocal<>();
 
 
+    /** The program whose storage strategy's event step runs on this thread. */
+    private static final ThreadLocal<BProgram> EVENT_STEP_PROGRAM = new ThreadLocal<>();
+
+    /**
+     * Marks that an event step of a storage strategy runs on this thread, for
+     * the passed program. During it, its {@code bp.store} is not accessible.
+     *
+     * @param aBProgram the program of the step, or {@code null} for none.
+     * @return the previous program, to be restored when the step ends.
+     */
+    public static BProgram setEventStepProgram(BProgram aBProgram) {
+        BProgram previous = EVENT_STEP_PROGRAM.get();
+        if (aBProgram != null) {
+            EVENT_STEP_PROGRAM.set(aBProgram);
+        } else {
+            EVENT_STEP_PROGRAM.remove();
+        }
+        return previous;
+    }
+
     public static void setCurrentBThread(BProgramSyncSnapshot bpss, BThreadSyncSnapshot btss) {
         CURRENT_BTHREAD.set(new BThreadData(btss, new MapProxy(bpss.getDataStore())));
+    }
+
+    /**
+     * For code that runs outside of a b-thread, such as an interrupt handler:
+     * {@code bp.store} reads the store of {@code bpss}, and collects changes to it.
+     */
+    public static void setCurrentStore(BProgramSyncSnapshot bpss) {
+        CURRENT_BTHREAD.set(new BThreadData(null, new MapProxy(bpss.getDataStore())));
     }
 
     public static void clearCurrentBThread() {
@@ -291,7 +319,7 @@ public class BProgramJsProxy extends SyncStatementBuilder
     @Override
     protected void synchronizationPoint(NativeObject jsRWB, Boolean hot, Object data) {
         
-        if ( CURRENT_BTHREAD.get() == null ) {
+        if ( CURRENT_BTHREAD.get() == null || CURRENT_BTHREAD.get().snapshot == null ) {
             throw new BPjsSyncOutsideBThreadException("Calling bp.sync outside of a b-thread is forbidden");
         }
         
@@ -416,6 +444,10 @@ public class BProgramJsProxy extends SyncStatementBuilder
     }
 
     public MapProxy getStore() {
+        if (EVENT_STEP_PROGRAM.get() == bProg) {
+            throw new BPjsRuntimeException("bp.store is not accessible during a storage strategy's event step. "
+                    + "The store is changed through the modifications the step returns.");
+        }
         BThreadData bThreadExecutionContext = CURRENT_BTHREAD.get();
 
         return (bThreadExecutionContext != null) ? bThreadExecutionContext.storeModifications

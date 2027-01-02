@@ -25,6 +25,7 @@ package il.ac.bgu.cs.bp.bpjs.model;
 
 import il.ac.bgu.cs.bp.bpjs.model.StorageConsolidationResult.Conflict;
 import il.ac.bgu.cs.bp.bpjs.model.StorageConsolidationResult.Success;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -32,6 +33,27 @@ import java.util.Set;
  * @author michael
  */
 public interface StorageModificationStrategy {
+    
+    /**
+     * An event was selected. The returned modifications are applied to the store
+     * before any b-thread is interrupted or resumed, so all b-threads see them,
+     * and so do the interrupt handlers that the event runs.
+     * Modifications made by the resumed b-threads are applied after them.
+     * <p>
+     * The method runs inside an entered Rhino context, so it can run JavaScript.
+     * That JavaScript cannot use {@code bp.store} of this b-program: the store is
+     * changed only through the returned modifications. JavaScript errors are thrown as
+     * {@link il.ac.bgu.cs.bp.bpjs.exceptions.BPjsRuntimeException}.
+     * A failed {@code bp.ASSERT} is a failed assertion, as in a b-thread:
+     * the program stops, and no b-thread is interrupted or resumed.
+     * 
+     * @param event the selected event.
+     * @param bpss the b-program sync snapshot the event was selected in.
+     * @return The modifications to apply. By default, none.
+     */
+    default Success eventSelected( BEvent event, BProgramSyncSnapshot bpss ) {
+        return new Success(Map.of());
+    }
     
     /**
      * A set of modifications are requested to be applied to {@code bpss}'s storage.
@@ -44,11 +66,13 @@ public interface StorageModificationStrategy {
      * @param nextRoundBThreads The set of b-threads that will take part in the b-program's future cycles (including blocked ones). Modifiable.
      * @return A set of (possibly modified) modifications to be applied to the store.
      */
-    StorageConsolidationResult.Success incomingModifications(
+    default Success incomingModifications(
         Success modifications,
         BProgramSyncSnapshot bpss, 
         Set<BThreadSyncSnapshot> nextRoundBThreads
-    );
+    ) {
+        return modifications;
+    }
         
     /**
      * A chance to resolve a modification conflict. This conflict since some b-thread modification requests
@@ -60,11 +84,13 @@ public interface StorageModificationStrategy {
      * @return A resolved conflict (using {@link il.ac.bgu.cs.bp.bpjs.model.StorageConsolidationResult.Success}), or a {@code Conflict}.
      * @see il.ac.bgu.cs.bp.bpjs.model.StorageConsolidationResult.Success
      */
-    StorageConsolidationResult resolve(
+    default StorageConsolidationResult resolve(
         Conflict conflict, 
         BProgramSyncSnapshot bpss,
         Set<BThreadSyncSnapshot> nextRoundBThreads
-    );
+    ) {
+        return conflict;
+    }
     
     /**
     * A default implementation of {@code StorageModificationStrategy}. Does not modify values 
@@ -72,17 +98,6 @@ public interface StorageModificationStrategy {
     * 
     * @author michael
     */
-    public final StorageModificationStrategy PASSTHROUGH = new StorageModificationStrategy(){
-
-        @Override
-        public Success incomingModifications(Success modifications, BProgramSyncSnapshot bpss, Set<BThreadSyncSnapshot> nextRoundBThreads) {
-            return modifications;
-        }
-
-        @Override
-        public StorageConsolidationResult resolve(Conflict conflict, BProgramSyncSnapshot bpss, Set<BThreadSyncSnapshot> nextRoundBThreads) {
-            return conflict;
-        }
-    };
+    public final StorageModificationStrategy PASSTHROUGH = new StorageModificationStrategy(){};
 
 }

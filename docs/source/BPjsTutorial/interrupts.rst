@@ -106,3 +106,5 @@ Lines 2-6 of the baker b-thread set a handler for handling the unfortunate event
 .. note:: External events are polled only when there are live b-threads in the b-program. If all b-threads terminate while the external event queue contains events, these events will never be selected.
 
 .. tip:: Enqueueing external events can also be done from regular b-threads. This can serve as a sort of asynchronous event request. Note that events requested this way may never be selected, even if they were not blocked (see previous note).
+
+The handler can also read and change ``bp.store``. It reads the store as it is when the interrupting event is selected. Its changes are applied like those of a b-thread that ended: at the next synchronization point, together with the changes of the b-threads that the event resumed. So these b-threads see the handler's changes only after their next ``bp.sync``, and if one of them puts a different value in the same key, this is a conflict.

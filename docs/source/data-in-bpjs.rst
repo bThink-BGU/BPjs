@@ -44,7 +44,7 @@ The storage model for the b-program store is transactional. Changes made by a gi
 
 .. note::
     
-    Developers can react to b-program store modifications, as well as change them, and attempt to fix storage conflicts. This is done by implementing the ``StorageModificationStrategy`` interface, and registering it with a ``BProgram``. See ``StorageModificationStrategy`` javadoc for details.
+    Developers can react to b-program store modifications, as well as change them, and attempt to fix storage conflicts. They can also modify the store when an event is selected, before any b-thread is resumed. This is done by implementing the ``StorageModificationStrategy`` interface, and registering it with a ``BProgram``. See ``StorageModificationStrategy`` javadoc for details.
 
 
 B-Program Data Store API

@@ -6,17 +6,21 @@ import il.ac.bgu.cs.bp.bpjs.bprogramio.log.BpLog;
 import il.ac.bgu.cs.bp.bpjs.exceptions.BPjsException;
 import il.ac.bgu.cs.bp.bpjs.exceptions.BPjsRuntimeException;
 import il.ac.bgu.cs.bp.bpjs.execution.jsproxy.MapProxy;
+import il.ac.bgu.cs.bp.bpjs.execution.tasks.FailedAssertionException;
 import il.ac.bgu.cs.bp.bpjs.execution.tasks.ResumeBThread;
 import il.ac.bgu.cs.bp.bpjs.execution.tasks.StartBThread;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import static java.util.stream.Collectors.toList;
 import static java.util.stream.Collectors.toSet;
 import org.mozilla.javascript.Context;
+import il.ac.bgu.cs.bp.bpjs.execution.jsproxy.BProgramJsProxy;
 import il.ac.bgu.cs.bp.bpjs.execution.listeners.BProgramRunnerListener;
 import il.ac.bgu.cs.bp.bpjs.execution.tasks.BPEngineTask;
 import il.ac.bgu.cs.bp.bpjs.execution.tasks.StartFork;
@@ -32,6 +36,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.mozilla.javascript.EcmaError;
+import org.mozilla.javascript.RhinoException;
 import org.mozilla.javascript.Scriptable;
 import org.mozilla.javascript.WrappedException;
 
@@ -124,7 +129,8 @@ public class BProgramSyncSnapshot {
     }
 
     /**
-     * Runs the program from the snapshot, triggering the passed event.
+     * Runs the program from the snapshot, triggering the passed event. First,
+     * {@code sms} may modify the store for the event.
      * @param exSvc     The executor service that will advance the threads.
      * @param anEvent   The event selected.
      * @param listeners Will be informed in case of b-thread interrupts.
@@ -140,11 +146,57 @@ public class BProgramSyncSnapshot {
     	triggered = true;
         listeners.forEach(l->l.eventSelected(bprog, anEvent));
 
+        Success modifications;
+        try {
+            modifications = runEventStep(anEvent, sms);
+        } catch ( FailedAssertionException fae ) {
+            // As after a failed assertion of a b-thread, the program stops: no b-thread advances.
+            return new BProgramSyncSnapshot(bprog, threadSnapshots, dataStore, externalEvents,
+                new FailedAssertionViolation(fae.getMessage(), "---event_step"));
+        }
+        logChanges(modifications);
+        BProgramSyncSnapshot updated = modifications.updates.isEmpty() ? this
+            : new BProgramSyncSnapshot(bprog, threadSnapshots, modifications.apply(dataStore), externalEvents, violationTag.get());
+        return updated.resumeBThreads(anEvent, exSvc, listeners, sms);
+    }
+    
+    /**
+     * Runs the event step of {@code sms} inside a Rhino context, with
+     * {@code bp.store} closed. JavaScript errors become BPjs exceptions.
+     * @throws FailedAssertionException if a {@code bp.ASSERT} failed in the step.
+     */
+    private Success runEventStep(BEvent anEvent, StorageModificationStrategy sms) {
+        // Restored rather than cleared, as a step may run another b-program.
+        BProgram outerStepProgram = BProgramJsProxy.setEventStepProgram(bprog);
+        try (Context ctxt = BPjs.enterRhinoContext()) {
+            return sms.eventSelected(anEvent, this);
+            
+        } catch ( WrappedException we ) {
+            Throwable cause = we.getWrappedException();
+            if ( cause instanceof FailedAssertionException ) {
+                throw (FailedAssertionException)cause;
+            }
+            if ( cause instanceof BPjsException ) {
+                throw (BPjsException)cause;
+            }
+            throw new BPjsRuntimeException("JavaScript Error: " + we.getMessage(), we);
+            
+        } catch ( RhinoException re ) {
+            throw new BPjsRuntimeException("JavaScript Error: " + re.getMessage(), re);
+            
+        } finally {
+            BProgramJsProxy.setEventStepProgram(outerStepProgram);
+        }
+    }
+    
+    /** Interrupts and resumes b-threads by the event, and waits until they reach their next sync. */
+    private BProgramSyncSnapshot resumeBThreads(BEvent anEvent, ExecutorService exSvc, Iterable<BProgramRunnerListener> listeners, StorageModificationStrategy sms) throws InterruptedException, BPjsRuntimeException {
         Set<BThreadSyncSnapshot> resumingThisRound = new HashSet<>(threadSnapshots.size());
         Set<BThreadSyncSnapshot> sleepingThisRound = new HashSet<>(threadSnapshots.size());
         List<BEvent> nextExternalEvents = new ArrayList<>(getExternalEvents());
+        List<BThreadSyncSnapshot> interruptHandlerChanges;
         try (Context ctxt = BPjs.enterRhinoContext()) {
-            handleInterrupts(anEvent, listeners, bprog, ctxt);
+            interruptHandlerChanges = handleInterrupts(anEvent, listeners, bprog, ctxt);
             nextExternalEvents.addAll(bprog.drainEnqueuedExternalEvents());
             
             // Split threads to those that advance this round and those that sleep.
@@ -205,6 +257,9 @@ public class BProgramSyncSnapshot {
         // carry over BThreads that did not advance this round to next round.
         nextRound.addAll(sleepingThisRound);
 
+        // store changes of interrupt handlers are consolidated with those of the b-threads.
+        nextRound.addAll(interruptHandlerChanges);
+
         return createNextSnapshot(nextRound, nextExternalEvents, sms);
     }
     
@@ -223,10 +278,7 @@ public class BProgramSyncSnapshot {
         if ( mpcRes instanceof Success ) {
             Success success = (Success)mpcRes;
             success = sms.incomingModifications(success, this, nextRound);
-            if ( bprog.getLogLevel().compareTo(BpLog.LogLevel.Fine) >= 0 && !success.updates.isEmpty() ) {
-                bprog.getLogger().fine("Store changes:");
-                success.updates.forEach( (String k,MapProxy.Modification<Object> m) -> bprog.getLogger().fine("{0}:\t {1}", k, m));
-            }
+            logChanges(success);
             Map<String, Object> updatedStore = success.apply(dataStore);
             nextRound.forEach( ts -> ts.clearStorageModifications() ); // changes were applied, so can be reset.
             nextRound = new HashSet<>(nextRound); // b-threads may have become equal.
@@ -238,17 +290,35 @@ public class BProgramSyncSnapshot {
         }
     }
     
-    private void handleInterrupts(BEvent anEvent, Iterable<BProgramRunnerListener> listeners, BProgram bprog, Context ctxt) {
-        Set<BThreadSyncSnapshot> interrupted = threadSnapshots.stream()
+    private void logChanges(Success changes) {
+        if ( bprog.getLogLevel().compareTo(BpLog.LogLevel.Fine) >= 0 && !changes.updates.isEmpty() ) {
+            bprog.getLogger().fine("Store changes:");
+            changes.updates.forEach( (String k,MapProxy.Modification<Object> m) -> bprog.getLogger().fine("{0}:\t {1}", k, m));
+        }
+    }
+    
+    /**
+     * Removes the b-threads that {@code anEvent} interrupts, and calls their interrupt handlers.
+     * A handler is not run as a b-thread, but {@code bp.store} works in it as in one.
+     * @return For each handler that changed the store, a b-thread snapshot that holds only these changes.
+     */
+    private List<BThreadSyncSnapshot> handleInterrupts(BEvent anEvent, Iterable<BProgramRunnerListener> listeners, BProgram bprog, Context ctxt) {
+        List<BThreadSyncSnapshot> storeChanges = new ArrayList<>();
+        List<BThreadSyncSnapshot> interrupted = threadSnapshots.stream()
                 .filter(bt -> bt.getSyncStatement().getInterrupt().contains(anEvent))
-                .collect(toSet());
+                .collect(toList());
         if (!interrupted.isEmpty()) {
-            threadSnapshots.removeAll(interrupted);
+            // Removed by identity: a hash lookup misses a b-thread whose hash code
+            // changed since its sync, as when the event step changes its data.
+            Set<BThreadSyncSnapshot> toRemove = Collections.newSetFromMap(new IdentityHashMap<>());
+            toRemove.addAll(interrupted);
+            threadSnapshots.removeIf(toRemove::contains);
             interrupted.forEach(bt -> {
                 listeners.forEach(l -> l.bthreadRemoved(bprog, bt));
                 bt.getInterrupt()
                         .ifPresent( func -> {
                             final Scriptable scope = bt.getScope();
+                            BProgramJsProxy.setCurrentStore(this);
                             try {
                                 ctxt.callFunctionWithContinuations(func, scope, new Object[]{anEvent});
                             } catch ( BPjsRuntimeException e) {
@@ -258,10 +328,17 @@ public class BProgramSyncSnapshot {
                                     BPjsRuntimeException e = (BPjsRuntimeException) wpe.getWrappedException();
                                     listeners.forEach( l -> l.error(bprog, e));
                                 }
+                            } finally {
+                                MapProxy<String,Object> changes = BProgramJsProxy.getCurrentChanges();
+                                BProgramJsProxy.clearCurrentBThread();
+                                if ( ! changes.getModifications().isEmpty() ) {
+                                    storeChanges.add(new BThreadSyncSnapshot(bt.getName(), null, null, null, null, null, changes));
+                                }
                             }
                         });
             });
         }
+        return storeChanges;
     }
 
     public List<BEvent> getExternalEvents() {
