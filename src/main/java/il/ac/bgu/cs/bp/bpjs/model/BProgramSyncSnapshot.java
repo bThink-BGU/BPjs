@@ -10,7 +10,9 @@ import il.ac.bgu.cs.bp.bpjs.execution.tasks.ResumeBThread;
 import il.ac.bgu.cs.bp.bpjs.execution.tasks.StartBThread;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -280,11 +282,15 @@ public class BProgramSyncSnapshot {
     }
     
     private void handleInterrupts(BEvent anEvent, Iterable<BProgramRunnerListener> listeners, BProgram bprog, Context ctxt) {
-        Set<BThreadSyncSnapshot> interrupted = threadSnapshots.stream()
+        List<BThreadSyncSnapshot> interrupted = threadSnapshots.stream()
                 .filter(bt -> bt.getSyncStatement().getInterrupt().contains(anEvent))
-                .collect(toSet());
+                .collect(toList());
         if (!interrupted.isEmpty()) {
-            threadSnapshots.removeAll(interrupted);
+            // Removed by identity: a hash lookup misses a b-thread whose hash code
+            // changed since its sync, as when the event step changes its data.
+            Set<BThreadSyncSnapshot> toRemove = Collections.newSetFromMap(new IdentityHashMap<>());
+            toRemove.addAll(interrupted);
+            threadSnapshots.removeIf(toRemove::contains);
             interrupted.forEach(bt -> {
                 listeners.forEach(l -> l.bthreadRemoved(bprog, bt));
                 bt.getInterrupt()

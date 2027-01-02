@@ -21,6 +21,7 @@ import org.junit.Test;
 import org.mozilla.javascript.Context;
 import org.mozilla.javascript.Function;
 import org.mozilla.javascript.Scriptable;
+import org.mozilla.javascript.ScriptableObject;
 
 import static il.ac.bgu.cs.bp.bpjs.TestUtils.traceEventNames;
 import static org.junit.Assert.assertEquals;
@@ -174,6 +175,43 @@ public class StrategyEventStepTest {
 
         assertEquals(List.of(List.of("a", "b 1")), inner);
         assertStoreRefusal(violation.getThrownException());
+    }
+
+    /** The step changes {@code stats}, which {@code victim} holds in its request, and so its hash code. */
+    private static final String CHANGED =
+        "const stats = {n: 0};" +
+        "function change() { stats.n++; }" +
+        "const report = bp.EventSet('report', function (e) { return e.name == 'report'; });" +
+        "bp.registerBThread('victim', function () {" +
+        "  bp.sync({request: bp.Event('report', stats), interrupt: bp.Event('stop')});" +
+        "  bp.sync({request: bp.Event('resumed')});" +
+        "});" +
+        "bp.registerBThread('env', function () {" +
+        "  bp.sync({request: bp.Event('stop'), block: report});" +
+        "  bp.sync({request: bp.Event('end'), block: report});" +
+        "});";
+
+    @Test
+    public void interruptedBThreadEndsThoughTheStepChangedItsRequest_run() {
+        assertEquals(List.of("stop", "end"), runEvents(changedProgram()));
+    }
+
+    @Test
+    public void interruptedBThreadEndsThoughTheStepChangedItsRequest_dfs() throws Exception {
+        // Verification copies b-threads, so the step changes the copy's request itself.
+        BProgram sut = new StringBProgram(CHANGED);
+        sut.setStorageModificationStrategy(onEvent("stop", bpss ->
+            bpss.getBThreadSnapshots().stream()
+                .filter(bt -> bt.getName().equals("victim"))
+                .flatMap(bt -> bt.getSyncStatement().getRequest().stream())
+                .forEach(e -> ScriptableObject.putProperty((Scriptable) e.getData(), "n", 1))));
+        verifySingleTrace(sut, List.of("stop", "end"));
+    }
+
+    private static BProgram changedProgram() {
+        BProgram sut = new StringBProgram(CHANGED);
+        sut.setStorageModificationStrategy(onEvent("stop", bpss -> call(bpss, "change")));
+        return sut;
     }
 
     /////////////////////////
