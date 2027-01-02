@@ -47,6 +47,14 @@ public interface SerializationStubber {
     Set<Class> getClasses();
     
     /**
+     * @param in an object of one of the classes in {@link #getClasses()}.
+     * @return {@code false} if {@code in} should be serialized as is.
+     */
+    default boolean canStub( Object in ) {
+        return true;
+    }
+    
+    /**
      * Generate a stub for the given object.
      * @param in a (probably non-serializable) object to be replaced by a stub.
      * @return a serializable stub for the object.

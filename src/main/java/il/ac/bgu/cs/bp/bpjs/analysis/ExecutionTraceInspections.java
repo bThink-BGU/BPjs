@@ -31,7 +31,6 @@ import il.ac.bgu.cs.bp.bpjs.analysis.violations.HotRunViolation;
 import il.ac.bgu.cs.bp.bpjs.analysis.violations.HotTerminationViolation;
 import il.ac.bgu.cs.bp.bpjs.analysis.violations.Violation;
 import il.ac.bgu.cs.bp.bpjs.model.BProgramSyncSnapshot;
-import il.ac.bgu.cs.bp.bpjs.model.BThreadSyncSnapshot;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -39,7 +38,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import static java.util.stream.Collectors.joining;
-import static java.util.stream.Collectors.toList;
 import static java.util.stream.Collectors.toSet;
 
 /**
@@ -74,8 +72,8 @@ public class ExecutionTraceInspections {
         trace -> {
             if ( trace.isCyclic() ) return Optional.empty(); 
             BProgramSyncSnapshot curState = trace.getLastState();
-            if (!trace.getLastState().isStateValid()) {
-                return Optional.of(new DetectedSafetyViolation(trace.getLastState().getViolationTag(), trace));
+            if (!curState.isStateValid()) {
+                return Optional.of(new DetectedSafetyViolation(curState.getViolationTag(), trace));
             } else return Optional.empty();
     });
     
@@ -105,7 +103,7 @@ public class ExecutionTraceInspections {
     public static final ExecutionTraceInspection HOT_SYSTEM = ExecutionTraceInspection.named("Hot System",
         trace -> {
             if ( trace.isCyclic() &&
-                 trace.getFinalCycle().stream().allMatch(s -> s.getState().isHot()) ){
+                 trace.getFinalCycle().stream().noneMatch(s -> s.getHotBThreadNames().isEmpty()) ){
                 return Optional.of(new HotSystemViolation(trace));
             } else return Optional.empty();
         }
@@ -124,9 +122,7 @@ public class ExecutionTraceInspections {
         trace -> {
             if ( trace.isCyclic() &&
                  trace.getFinalCycle().stream().allMatch(s -> 
-                     s.getState().getBThreadSnapshots().stream()
-                         .filter( bt -> bThreadNames.contains(bt.getName()) )
-                         .anyMatch(bt -> bt.getSyncStatement().isHot() )
+                     s.getHotBThreadNames().stream().anyMatch(bThreadNames::contains)
                  )
             ){
                 return Optional.of(new HotRunViolation(trace, bThreadNames));
@@ -147,29 +143,14 @@ public class ExecutionTraceInspections {
 
         @Override
         public Optional<Violation> inspectTrace(ExecutionTrace trace) {
-            if ( trace.isCyclic() &&
-                  trace.getLastState().isHot() ) {
-                List<ExecutionTrace.Entry> cycle = trace.getFinalCycle();
-                List<Set<String>> hots = cycle.stream().map( nd -> nd.getState().getBThreadSnapshots() )
-                                           .map( this::getHotThreadNames )
-                                            .collect( toList() );
-                
-                Optional<Set<String>> alwaysHotOpt = hots.stream().reduce((s1, s2)->{
-                    Set<String> retVal = new HashSet<>(s1);
-                    retVal.retainAll(s2);
-                    return retVal;
-                });
-                
-                return alwaysHotOpt.filter( ahs -> ahs.size()>0 )
-                    .map(alwaysHots -> new HotBThreadViolation(trace, alwaysHots) );
-                    
-            } else return Optional.empty();
-        }
-        
-         private Set<String> getHotThreadNames( Set<BThreadSyncSnapshot> bts ) {
-            return bts.stream().filter( bt -> bt.getSyncStatement().isHot() )
-                      .map( bt -> bt.getName() )
-                      .collect( toSet() );
+            if ( ! trace.isCyclic() ) return Optional.empty();
+            final List<ExecutionTrace.Entry> finalCycle = trace.getFinalCycle();
+            Set<String> alwaysHots = new HashSet<>(finalCycle.get(0).getHotBThreadNames());
+            for ( ExecutionTrace.Entry nd : finalCycle ) {
+                alwaysHots.retainAll(nd.getHotBThreadNames());
+                if ( alwaysHots.isEmpty() ) return Optional.empty();
+            }
+            return Optional.of(new HotBThreadViolation(trace, alwaysHots));
         }
     };
                 

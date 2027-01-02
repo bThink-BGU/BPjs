@@ -374,7 +374,7 @@ public class BProgramSyncSnapshot {
         
         // duplicate snapshot and register the copy with the b-program
         try (Context cx = BPjs.enterRhinoContext()) {
-            BProgramIO io = new BProgramIO(bprog);
+            BProgramIO io = BProgramIO.forCopying(bprog);
             BThreadSyncSnapshot forkedBT = io.deserializeBThread(io.serializeBThread(btss), dataStore);
             bprog.registerForkedChild(btss);
             

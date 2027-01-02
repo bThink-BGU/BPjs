@@ -24,77 +24,84 @@
 package il.ac.bgu.cs.bp.bpjs.analysis;
 
 import il.ac.bgu.cs.bp.bpjs.model.BProgramSyncSnapshot;
-
+import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
+import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
- *
- * A {@link VisitedStateStore} that stores the state of the {@code BThread}s in the node.
- * Ignores the last event that led to this node.
+ * A visited state store that looks at the entire state of the b-program. To save memory,
+ * states are kept as differences from the first one, and not as live objects.
  *
  * @author achiya
  */
 public class BProgramSnapshotVisitedStateStore implements VisitedStateStore {
-    private final Set<Snapshot> visited = new HashSet<>();
-    
+
+    private static final class Entry {
+        final SavedStates.State state;
+        /** Another state with the same hash. */
+        final Entry next;
+
+        Entry(SavedStates.State aState, Entry nextEntry) {
+            state = aState;
+            next = nextEntry;
+        }
+    }
+
+    private final Map<Long, Entry> visited = new HashMap<>();
+    private SavedStates savedStates = new SavedStates();
+    private long count = 0;
+
+    /** Shares saved states with the verifier. Must be called when this store is empty. */
+    void setSavedStates(SavedStates someSavedStates) {
+        savedStates = someSavedStates;
+    }
+
     /**
-     * The item that's stored in {@link #visited}.
+     * @return copies of the visited states. All of them are rebuilt, so this may take
+     *         long and use much memory.
      */
-    private static final class Snapshot {
-        final BProgramSyncSnapshot bpss;
-        private final int hashCode;
-    
-        Snapshot( BProgramSyncSnapshot bpss ){
-            this.bpss = bpss;
-            hashCode = bpss.hashCode();
-        }
-
-        @Override
-        public int hashCode() {
-            return hashCode;
-        }
-
-        @Override
-        public boolean equals(Object obj) {
-            if (this == obj) return true;
-            if (obj == null) return false;
-            if (getClass() != obj.getClass()) return false;
-            
-            final Snapshot other = (Snapshot) obj;
-            return (hashCode==other.hashCode)
-                    && bpss.equals(other.bpss);
-        }
-    }
-
     public Set<BProgramSyncSnapshot> getStates() {
-        return visited.stream().map(s->s.bpss).collect(Collectors.toSet());
-    }
-    
-    @Override
-    public void store(BProgramSyncSnapshot bss) {
-        visited.add(new Snapshot(bss));
+        Set<BProgramSyncSnapshot> states = new HashSet<>();
+        for (Entry first : visited.values()) {
+            for (Entry e = first; e != null; e = e.next) {
+                states.add(e.state.get());
+            }
+        }
+        return states;
     }
 
     @Override
-    public boolean isVisited(BProgramSyncSnapshot bss) {
-        return visited.contains(new Snapshot(bss));
-    }   
-    
+    public void store(BProgramSyncSnapshot bpss) {
+        if (isVisited(bpss)) return;
+        SavedStates.State state = savedStates.of(bpss);
+        state.pack();
+        visited.put(state.hash, new Entry(state, visited.get(state.hash)));
+        count++;
+    }
+
+    @Override
+    public boolean isVisited(BProgramSyncSnapshot bpss) {
+        for (Entry e = visited.get(savedStates.of(bpss).hash); e != null; e = e.next) {
+            if (savedStates.isLast(e.state)) return true;
+        }
+        return false;
+    }
+
     @Override
     public void clear() {
         visited.clear();
+        savedStates = new SavedStates();
+        count = 0;
     }
 
     @Override
     public long getVisitedStateCount() {
-        return visited.size();
+        return count;
     }
-    
+
     @Override
     public String toString() {
-        return "[BProgramSnapshotVisitedStateStore visited:" + visited.size()+ ']';
+        return "[BProgramSnapshotVisitedStateStore visitedStateCount:" + count + ']';
     }
 }

@@ -63,7 +63,7 @@ public class ForkStatement {
      */
     public void cloneBThreadData(BProgramSyncSnapshot syncOrigin){
         byte[] serializedForm;
-        BProgramIO dupper = new BProgramIO(syncOrigin.getBProgram());
+        BProgramIO dupper = BProgramIO.forCopying(syncOrigin.getBProgram());
         
         try ( ByteArrayOutputStream baos = new ByteArrayOutputStream();
             BPJSStubOutputStream btos = dupper.newOutputStream(baos)

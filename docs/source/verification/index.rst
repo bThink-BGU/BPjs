@@ -54,7 +54,7 @@ The analysis process involves a few classes of note. When writing new types of a
   When an ``ExecutionTraceInspection`` instance finds a trace that violates some requirement, it describes that discovery using an instance of this class.
 
 ``VisitedStateStore``
-  In order to detect cycles in a b-program's execution graph, the verifier needs to know whether a given state was already visited. This is done using an instance of this class. BPjs ships with three implementations: One that looks at the entire state of the b-program, on that looks only at the hash code of that state, and one that assumes that all states are new.
+  In order to detect cycles in a b-program's execution graph, the verifier needs to know whether a given state was already visited. This is done using an instance of this class. BPjs ships with three implementations: One that looks at the entire state of the b-program (the default), one that looks only at its b-threads, and one that assumes that all states are new. The default one uses less memory than the b-threads one, since it stores only the differences between states.
 
 .. tip::
   The forgetful visited state store (``ForgetfulVisitedStateStore``) is useful for traversing all graph's edges, since it does not stop a scan when it arrives at a node it already visited. The scan is still resilient to cycles - these are detected by looking at the DFS stack, not the visited state store.
@@ -130,13 +130,13 @@ Hot Termination
 From the Command Line
 ~~~~~~~~~~~~~~~~~~~~~
 
-To verify a b-program from the commandline, simply add the ``--verify`` switch. Use ``--full-state-storage`` to force the verification to use the full state data when determining whether a state was visited (requires more memory). To concentrate on liveness violations, add the ``--liveness`` switch. To limit the (possibly infinite) depth of the scan, use ``--max-trace-length``:
+To verify a b-program from the commandline, simply add the ``--verify`` switch. To concentrate on liveness violations, add the ``--liveness`` switch. To limit the (possibly infinite) depth of the scan, use ``--max-trace-length``:
 
 .. code-block:: bash
 
   $ java -jar bpjs.jar --verify hello-possibly-broken-world.js
-  $ java -jar bpjs.jar --verify --full-state-storage hello-possibly-broken-world.js
-  $ java -jar bpjs.jar --verify --liveness --full-state-storage hello-possibly-broken-world.js
+  $ java -jar bpjs.jar --verify --max-trace-length=100 hello-possibly-broken-world.js
+  $ java -jar bpjs.jar --verify --liveness hello-possibly-broken-world.js
 
 
 Assertions During Runtime
