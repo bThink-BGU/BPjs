@@ -225,7 +225,7 @@ public class BProgramJsProxy extends SyncStatementBuilder
      * @see #registerBThread(org.mozilla.javascript.Function)
      */
     public void registerBThread(String name, Object data, Function func) {
-        bProg.registerBThread(new BThreadSyncSnapshot(name, func, null, null, null, data, null));
+        bProg.registerBThread(new BThreadSyncSnapshot(name, func, null, null, null, data, new MapProxy<>(bProg.getStore())));
     }
 
     /**
@@ -268,6 +268,9 @@ public class BProgramJsProxy extends SyncStatementBuilder
     }
 
     public void fork() throws ContinuationPending {
+        if ( CURRENT_BTHREAD.get() == null || CURRENT_BTHREAD.get().snapshot == null ) {
+            throw new BPjsOutsideOfBThreadException("Calling bp.fork outside of a b-thread is forbidden");
+        }
         ContinuationPending capturedContinuation = Context.getCurrentContext().captureContinuation();
         capturedContinuation.setApplicationState(new ForkStatement(capturedContinuation.getContinuation()));
         throw capturedContinuation;
@@ -276,6 +279,9 @@ public class BProgramJsProxy extends SyncStatementBuilder
 
     public void setInterruptHandler(Object aPossibleHandler) {
         final BThreadData currenntBThread = CURRENT_BTHREAD.get();
+        if ( currenntBThread == null || currenntBThread.snapshot == null ) {
+            throw new BPjsOutsideOfBThreadException("Calling bp.setInterruptHandler outside of a b-thread is forbidden");
+        }
         if ( aPossibleHandler == null ) {
             currenntBThread.snapshot.setInterruptHandler(null);
         } else {

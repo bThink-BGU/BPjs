@@ -17,11 +17,13 @@ import il.ac.bgu.cs.bp.bpjs.model.FailedAssertionViolation;
 import il.ac.bgu.cs.bp.bpjs.model.ForkStatement;
 import il.ac.bgu.cs.bp.bpjs.model.eventsets.EventSets;
 import java.util.Arrays;
+import java.util.Optional;
 import org.mozilla.javascript.Context;
 import org.mozilla.javascript.ContinuationPending;
 import org.mozilla.javascript.EcmaError;
 import org.mozilla.javascript.EvaluatorException;
 import org.mozilla.javascript.JavaScriptException;
+import org.mozilla.javascript.RhinoException;
 import org.mozilla.javascript.Scriptable;
 import org.mozilla.javascript.Undefined;
 import org.mozilla.javascript.WrappedException;
@@ -44,6 +46,7 @@ public abstract class BPEngineTask implements Callable<BThreadSyncSnapshot>{
     protected final BThreadSyncSnapshot btss;
     protected final BProgramSyncSnapshot bpss;
     protected final Listener listener;
+    private volatile boolean failedAssertion;
 
     BPEngineTask(BProgramSyncSnapshot aBpss, BThreadSyncSnapshot aBtss, Listener aListener) {
         bpss = aBpss;
@@ -51,6 +54,16 @@ public abstract class BPEngineTask implements Callable<BThreadSyncSnapshot>{
         listener = aListener;
     }
     
+    /** @return The b-thread this task runs. */
+    public BThreadSyncSnapshot getBThread() {
+        return btss;
+    }
+
+    /** @return {@code true} iff the b-thread failed an assertion while this task ran it. */
+    public boolean hasFailedAssertion() {
+        return failedAssertion;
+    }
+
     abstract void callImpl(Context jsContext);
     
     @Override
@@ -75,7 +88,14 @@ public abstract class BPEngineTask implements Callable<BThreadSyncSnapshot>{
         } catch ( WrappedException wfae ) {
             return handleWrappedException(wfae);
             
-        } catch ( EvaluatorException | JavaScriptException eve ) {
+        } catch ( JavaScriptException jse ) {
+            Optional<FailedAssertionException> failed = FailedAssertionException.findIn(jse);
+            if ( failed.isPresent() ) {
+                return handleFailedAssertion(failed.get(), jse);
+            }
+            throw new BPjsCodeEvaluationException(jse);
+
+        } catch ( EvaluatorException eve ) {
             throw new BPjsCodeEvaluationException(eve);
             
         } catch ( EcmaError jsError ) {
@@ -167,14 +187,19 @@ public abstract class BPEngineTask implements Callable<BThreadSyncSnapshot>{
         }
     }
     
+    /** Reports the failed assertion {@code fae}, that {@code thrown} carried, to the listener. */
+    private BThreadSyncSnapshot handleFailedAssertion(FailedAssertionException fae, RhinoException thrown) {
+        FailedAssertionViolation fa = new FailedAssertionViolation( fae.getMessage(), btss.getName() );
+        fa.setScriptStack(thrown.getScriptStack());
+
+        failedAssertion = true;
+        listener.assertionFailed( fa );
+        return null;
+    }
+
     private BThreadSyncSnapshot handleWrappedException(WrappedException wfae) throws WrappedException {
         if ( wfae.getCause() instanceof FailedAssertionException ) {
-            FailedAssertionException fae = (FailedAssertionException) wfae.getCause();
-            FailedAssertionViolation fa = new FailedAssertionViolation( fae.getMessage(), btss.getName() );
-            fa.setScriptStack(wfae.getScriptStack());
-            
-            listener.assertionFailed( fa );
-            return null;
+            return handleFailedAssertion((FailedAssertionException) wfae.getCause(), wfae);
             
         } else if (wfae.getCause() instanceof BPjsException) {
             throw (BPjsException)wfae.getCause();

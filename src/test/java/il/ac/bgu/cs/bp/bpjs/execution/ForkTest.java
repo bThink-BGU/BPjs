@@ -23,12 +23,18 @@
  */
 package il.ac.bgu.cs.bp.bpjs.execution;
 
+import il.ac.bgu.cs.bp.bpjs.execution.listeners.BProgramRunnerListenerAdapter;
 import il.ac.bgu.cs.bp.bpjs.execution.listeners.InMemoryEventLoggingListener;
 import il.ac.bgu.cs.bp.bpjs.execution.listeners.PrintBProgramRunnerListener;
 import il.ac.bgu.cs.bp.bpjs.model.BEvent;
+import il.ac.bgu.cs.bp.bpjs.model.BProgram;
 import il.ac.bgu.cs.bp.bpjs.model.ResourceBProgram;
+import il.ac.bgu.cs.bp.bpjs.model.StringBProgram;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import static java.util.stream.Collectors.toSet;
 import static org.junit.Assert.assertEquals;
 import org.junit.Test;
@@ -53,5 +59,29 @@ public class ForkTest {
             new HashSet<>(Arrays.asList("parentPrint", "childPrint", "base/child/2", "base/parent/1")),
             eventLogger.getEvents().stream().map(BEvent::getName).collect(toSet())
         );
+    }
+
+    /** A b-thread registered with data can fork before its first sync. */
+    @Test
+    public void forkBeforeFirstSyncWithData() {
+        BProgramRunner sut = new BProgramRunner(new StringBProgram(
+            "bp.registerBThread('t', {name: 'd'}, function () {" +
+            "  var child = bp.fork() === 1;" +
+            "  bp.sync({request: bp.Event((child ? 'child ' : 'parent ') + bp.thread.data.name)});" +
+            "});"));
+        InMemoryEventLoggingListener eventLogger = sut.addListener( new InMemoryEventLoggingListener() );
+        List<Exception> errors = new ArrayList<>();
+        sut.addListener(new BProgramRunnerListenerAdapter() {
+            @Override
+            public void error(BProgram bp, Exception ex) {
+                errors.add(ex);
+            }
+        });
+
+        sut.run();
+
+        assertEquals(List.of(), errors);
+        assertEquals(2, eventLogger.getEvents().size());
+        assertEquals(Set.of("parent d", "child d"), Set.copyOf(eventLogger.eventNames()));
     }
 }

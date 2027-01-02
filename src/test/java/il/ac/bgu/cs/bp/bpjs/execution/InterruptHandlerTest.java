@@ -1,5 +1,10 @@
 package il.ac.bgu.cs.bp.bpjs.execution;
 
+import il.ac.bgu.cs.bp.bpjs.model.StringBProgram;
+import java.util.ArrayList;
+import java.util.List;
+import static org.junit.Assert.assertEquals;
+
 import il.ac.bgu.cs.bp.bpjs.analysis.DfsBProgramVerifier;
 import il.ac.bgu.cs.bp.bpjs.analysis.VerificationResult;
 import il.ac.bgu.cs.bp.bpjs.model.BEvent;
@@ -57,6 +62,28 @@ public class InterruptHandlerTest {
         assertTrue( errorMadeSense.get() );
     }
     
+    /** A handler is not a b-thread, so it cannot set an interrupt handler. */
+    @Test
+    public void setInterruptHandlerInAHandlerIsAnError() throws InterruptedException {
+        BProgramRunner sut = new BProgramRunner(new StringBProgram(
+            "bp.registerBThread('interrupted', function () {" +
+            "  bp.setInterruptHandler(function (evt) { bp.setInterruptHandler(function () {}); });" +
+            "  bp.sync({interrupt: bp.Event('boom')});" +
+            "});" +
+            "bp.registerBThread('requester', function () { bp.sync({request: bp.Event('boom')}); });"));
+        List<String> errors = new ArrayList<>();
+        sut.addListener( new BProgramRunnerListenerAdapter() {
+            @Override
+            public void error(BProgram bp, Exception ex) {
+                errors.add(ex.getMessage());
+            }
+        });
+
+        sut.run();
+
+        assertEquals( 1, errors.size() );
+        assertTrue( errors.get(0).contains("bp.setInterruptHandler") );
+    }
     @Test
     public void illegalBsyncVerificationTest() throws InterruptedException {
         BProgram sut = new ResourceBProgram("InterruptHandler_illegal.js");

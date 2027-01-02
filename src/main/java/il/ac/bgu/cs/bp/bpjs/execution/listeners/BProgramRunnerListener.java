@@ -65,7 +65,8 @@ public interface BProgramRunnerListener {
     void bthreadRemoved( BProgram bp, BThreadSyncSnapshot theBThread );
     
     /**
-     * Called when a BThread has ran to completion.
+     * Called when a BThread has ran to completion. Not called for a b-thread
+     * that was interrupted, or that failed an assertion.
      * @param bp the b-program in which {@code theBThread} ran.
      * @param theBThread the done BThread
      */

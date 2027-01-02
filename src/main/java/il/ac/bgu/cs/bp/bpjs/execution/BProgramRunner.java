@@ -89,7 +89,7 @@ public class BProgramRunner implements Runnable {
             go.set(true);
             halted = false;
             listeners.forEach(l -> l.started(bprog));
-            cur = cur.start(execSvc, bprog.getStorageModificationStrategy());
+            cur = cur.start(execSvc, bprog.getStorageModificationStrategy(), listeners);
 
             if ( ! cur.isStateValid() ) {
                 failedAssertion = cur.getViolationTag();

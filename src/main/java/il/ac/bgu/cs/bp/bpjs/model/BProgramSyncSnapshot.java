@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import static java.util.stream.Collectors.toList;
 import static java.util.stream.Collectors.toSet;
@@ -111,16 +112,22 @@ public class BProgramSyncSnapshot {
      * @throws java.lang.InterruptedException (since it's a blocking call)
      */
     public BProgramSyncSnapshot start( ExecutorService exSvc, StorageModificationStrategy sms ) throws InterruptedException {
+        return start(exSvc, sms, List.of());
+    }
+
+    /**
+     * Starts the b-program, like {@link #start(ExecutorService, StorageModificationStrategy)}.
+     * @param listeners Will be informed of b-threads that run to completion.
+     */
+    public BProgramSyncSnapshot start( ExecutorService exSvc, StorageModificationStrategy sms, Iterable<BProgramRunnerListener> listeners ) throws InterruptedException {
         
         // execute b-threads
         Set<BThreadSyncSnapshot> nextRound = new HashSet<>(threadSnapshots.size());
         BPEngineTask.Listener halter = new ViolationRecorder(bprog, violationTag);
-        nextRound.addAll(exSvc.invokeAll(threadSnapshots.stream()
+        nextRound.addAll(runAll(threadSnapshots.stream()
                                 .map(bt -> new StartBThread(this, bt, halter))
-                                .collect(toList())
-                ).stream().map(f -> safeGet(f) ).collect(toList())
-        );
-        executeAllAddedBThreads(nextRound, exSvc, halter);
+                                .collect(toList()), exSvc, listeners));
+        executeAllAddedBThreads(nextRound, exSvc, halter, listeners);
         
         List<BEvent> nextExternalEvents = new ArrayList<>(getExternalEvents());
         nextExternalEvents.addAll( bprog.drainEnqueuedExternalEvents() );
@@ -182,7 +189,9 @@ public class BProgramSyncSnapshot {
             throw new BPjsRuntimeException("JavaScript Error: " + we.getMessage(), we);
             
         } catch ( RhinoException re ) {
-            throw new BPjsRuntimeException("JavaScript Error: " + re.getMessage(), re);
+            // An assertion that the step's JavaScript caught and threw again is still a failed assertion.
+            throw FailedAssertionException.findIn(re).map( fae -> (RuntimeException)fae )
+                .orElseGet( () -> new BPjsRuntimeException("JavaScript Error: " + re.getMessage(), re) );
             
         } finally {
             BProgramJsProxy.setEventStepProgram(outerStepProgram);
@@ -210,20 +219,11 @@ public class BProgramSyncSnapshot {
         // add the run results of all those who advance this stage
         Set<BThreadSyncSnapshot> nextRound = new HashSet<>(threadSnapshots.size());
         try {
-            nextRound.addAll(exSvc.invokeAll(
-                                resumingThisRound.stream()
-                                                 .map(bt -> new ResumeBThread(this, bt, anEvent, halter))
-                                                 .collect(toList())
-                    ).stream().map(f -> safeGet(f)).filter(Objects::nonNull).collect(toList())
-            );
+            nextRound.addAll(runAll(resumingThisRound.stream()
+                                             .map(bt -> new ResumeBThread(this, bt, anEvent, halter))
+                                             .collect(toList()), exSvc, listeners));
 
-            // inform listeners which b-threads completed
-            Set<String> nextRoundIds = nextRound.stream().map(t->t.getName()).collect(toSet());
-            resumingThisRound.stream()
-                    .filter(t->!nextRoundIds.contains(t.getName()))
-                    .forEach(t->listeners.forEach(l->l.bthreadDone(bprog, t)));
-
-            executeAllAddedBThreads(nextRound, exSvc, halter);
+            executeAllAddedBThreads(nextRound, exSvc, halter, listeners);
             
         } catch ( BPjsException re ) { 
             throw re;
@@ -324,8 +324,23 @@ public class BProgramSyncSnapshot {
                             } catch ( BPjsRuntimeException e) {
                                 listeners.forEach( l -> l.error(bprog, e));
                             } catch ( WrappedException wpe ) {
-                                if ( wpe.getWrappedException() instanceof BPjsRuntimeException ) {
-                                    BPjsRuntimeException e = (BPjsRuntimeException) wpe.getWrappedException();
+                                Throwable cause = wpe.getWrappedException();
+                                if ( cause instanceof FailedAssertionException ) {
+                                    FailedAssertionViolation fa = new FailedAssertionViolation(cause.getMessage(), bt.getName());
+                                    fa.setScriptStack(wpe.getScriptStack());
+                                    violationTag.compareAndSet(null, fa);
+                                } else {
+                                    BPjsRuntimeException e = (cause instanceof BPjsRuntimeException) ? (BPjsRuntimeException) cause
+                                        : new BPjsRuntimeException("JavaScript Error: " + wpe.getMessage(), wpe);
+                                    listeners.forEach( l -> l.error(bprog, e));
+                                }
+                            } catch ( RhinoException re ) {
+                                Optional<FailedAssertionException> failed = FailedAssertionException.findIn(re);
+                                if ( failed.isPresent() ) {
+                                    // the handler caught the assertion and threw it again
+                                    violationTag.compareAndSet(null, new FailedAssertionViolation(failed.get().getMessage(), bt.getName()));
+                                } else {
+                                    BPjsRuntimeException e = new BPjsRuntimeException("JavaScript Error: " + re.getMessage(), re);
                                     listeners.forEach( l -> l.error(bprog, e));
                                 }
                             } finally {
@@ -404,6 +419,22 @@ public class BProgramSyncSnapshot {
                     .findAny().isPresent();
     }
     
+    /**
+     * Runs {@code tasks}, and informs {@code listeners} of the b-threads that ran to completion.
+     * @return The snapshots for the next round, including those that hold only store changes.
+     */
+    private List<BThreadSyncSnapshot> runAll(List<? extends BPEngineTask> tasks, ExecutorService exSvc, Iterable<BProgramRunnerListener> listeners) throws InterruptedException {
+        List<BThreadSyncSnapshot> results = exSvc.invokeAll(tasks).stream().map(f -> safeGet(f)).collect(toList());
+        for ( int i = 0; i < tasks.size(); i++ ) {
+            BThreadSyncSnapshot result = results.get(i);
+            if ( (result == null || !result.canContinue()) && !tasks.get(i).hasFailedAssertion() ) {
+                BThreadSyncSnapshot done = tasks.get(i).getBThread();
+                listeners.forEach( l -> l.bthreadDone(bprog, done) );
+            }
+        }
+        return results.stream().filter(Objects::nonNull).collect(toList());
+    }
+
     private BThreadSyncSnapshot safeGet(Future<BThreadSyncSnapshot> fbss) {
         try {
             return fbss.get();
@@ -422,9 +453,10 @@ public class BProgramSyncSnapshot {
      * @param nextRound the set of b-threads that will participate in the next round
      * @param exSvc The executor service to run the b-threads
      * @param listener handling assertion failures, if they happen.
+     * @param listeners Will be informed of b-threads that run to completion.
      * @throws InterruptedException 
      */
-    private void executeAllAddedBThreads(Set<BThreadSyncSnapshot> nextRound, ExecutorService exSvc, BPEngineTask.Listener listener) throws InterruptedException {
+    private void executeAllAddedBThreads(Set<BThreadSyncSnapshot> nextRound, ExecutorService exSvc, BPEngineTask.Listener listener, Iterable<BProgramRunnerListener> listeners) throws InterruptedException {
         // if any new bthreads are added, run and add their result
         Set<BThreadSyncSnapshot> addedBThreads = bprog.drainRecentlyRegisteredBthreads();
         Set<ForkStatement> addedForks = bprog.drainRecentlyAddedForks();
@@ -434,8 +466,7 @@ public class BProgramSyncSnapshot {
                 .map(bt -> new StartBThread(this, bt, listener));
             Stream<BPEngineTask> forkStream = addedForks.stream().flatMap( f -> convertToTasks(f, listener) );
             
-            nextRound.addAll(exSvc.invokeAll(Stream.concat(forkStream, threadStream).collect(toList())).stream()
-                     .map(f -> safeGet(f) ).filter(Objects::nonNull).collect(toList()));
+            nextRound.addAll(runAll(Stream.concat(forkStream, threadStream).collect(toList()), exSvc, listeners));
             addedBThreads = bprog.drainRecentlyRegisteredBthreads();
             addedForks = bprog.drainRecentlyAddedForks();
         }
