@@ -25,6 +25,7 @@ package il.ac.bgu.cs.bp.bpjs.bprogramio;
 
 import il.ac.bgu.cs.bp.bpjs.BPjs;
 import il.ac.bgu.cs.bp.bpjs.model.BThreadSyncSnapshot;
+import org.mozilla.javascript.lc.type.TypeInfo;
 import org.mozilla.javascript.serialize.ScriptableOutputStream;
 
 import java.io.IOException;
@@ -83,6 +84,7 @@ public class BPJSStubOutputStream extends ScriptableOutputStream {
         if (srs != null && srs.canStub(obj)) return srs.stubFor(obj);
         Object replacement = super.replaceObject(obj);
         if (replacement != obj) return replacement;
+        if (obj instanceof TypeInfo) return new SavedTypeInfo((TypeInfo) obj);
         BuiltInFunctions.Reference reference = BuiltInFunctions.referenceTo(obj);
         return reference == null ? obj : reference;
     }
