@@ -46,10 +46,6 @@ The storage model for the b-program store is transactional. Changes made by a gi
     
     Developers can react to b-program store modifications, as well as change them, and attempt to fix storage conflicts. They can also modify the store when an event is selected, before any b-thread is resumed. This is done by implementing the ``StorageModificationStrategy`` interface, and registering it with a ``BProgram``. See ``StorageModificationStrategy`` javadoc for details.
 
-When an event is selected, the order is: the listeners' ``eventSelected``; the strategy's event step; the modifications the step returns are applied to the store; the b-threads the step removed and the b-threads the event interrupts are ended, and their interrupt handlers run; b-threads are resumed.
-
-The event step can end b-threads, by removing them from the set of b-threads it is given, and register new ones, which start in the same step and see its modifications. JavaScript that the step runs cannot use ``bp.store``.
-
 
 B-Program Data Store API
 ........................

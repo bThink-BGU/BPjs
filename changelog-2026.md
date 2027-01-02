@@ -2,8 +2,7 @@
 
 ## 2026-12
 
-* :sparkles: `StorageModificationStrategy.eventSelected` can modify the b-program store when an event is selected, before any b-thread is interrupted or resumed. The other methods of the strategy are now optional. ([#258](https://github.com/bThink-BGU/BPjs/issues/258))
-* :sparkles: The event step of `StorageModificationStrategy.eventSelected` that gets the b-threads can also end b-threads and report failed assertions. ([#258](https://github.com/bThink-BGU/BPjs/issues/258))
+* :sparkles: `StorageModificationStrategy.eventSelected` can modify the b-program store when an event is selected, before any b-thread is interrupted or resumed. The step runs inside a Rhino context, so it can run JavaScript; that JavaScript cannot use `bp.store`. The other methods of the strategy are now optional. ([#258](https://github.com/bThink-BGU/BPjs/issues/258))
 * :arrow_up: Verification uses much less memory, since visited states and the states of the current path are kept as differences. `BProgramSnapshotVisitedStateStore.getStates()` and `ExecutionTrace.Entry.getState()` may now return a new copy on each call. ([#249](https://github.com/bThink-BGU/BPjs/issues/249), [#257](https://github.com/bThink-BGU/BPjs/issues/257))
 * :put_litter_in_its_place: Removed the `--full-state-storage` commandline switch.
 * :sparkles: `ExecutionTrace.Entry.getHotBThreadNames()` lets inspections check for hot b-threads without rebuilding states.
@@ -18,7 +17,6 @@
 * :bug: Equal b-threads that differed only in their changes to `bp.store` are merged once these are applied, as other equal b-threads are.
 * :bug: Verification recognizes repeated states of b-programs that use serializable Java objects without an `equals` method.
 * :bug: Verification recognizes repeated states of b-threads that sync inside `for...in` loops, so it scans fewer states and can finish on cyclic programs. ([#250](https://github.com/bThink-BGU/BPjs/issues/250))
-* :bug: An event that interrupts a b-thread removes it from the b-program also when the hash code of the b-thread has changed since it synchronized, for example when an event set predicate changes the b-thread's data. ([#258](https://github.com/bThink-BGU/BPjs/issues/258))
 * :arrow_up: B-programs with many b-threads that share a name are analyzed faster. ([#250](https://github.com/bThink-BGU/BPjs/issues/250))
 * :bug: A warning is logged when two b-threads cannot be compared, for example since they hold an object that cannot be serialized. Before, they silently counted as different. A warning is also logged when they can be compared only by their serialized form. ([#269](https://github.com/bThink-BGU/BPjs/issues/269))
 
