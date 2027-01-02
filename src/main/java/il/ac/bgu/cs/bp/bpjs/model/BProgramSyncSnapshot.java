@@ -152,7 +152,14 @@ public class BProgramSyncSnapshot {
     	triggered = true;
         listeners.forEach(l->l.eventSelected(bprog, anEvent));
 
-        Success modifications = runEventStep(anEvent, sms);
+        Success modifications;
+        try {
+            modifications = runEventStep(anEvent, sms);
+        } catch ( FailedAssertionException fae ) {
+            // As after a failed assertion of a b-thread, the program stops: no b-thread advances.
+            return new BProgramSyncSnapshot(bprog, threadSnapshots, dataStore, externalEvents,
+                new FailedAssertionViolation(fae.getMessage(), "---event_step"));
+        }
         logChanges(modifications);
         BProgramSyncSnapshot updated = modifications.updates.isEmpty() ? this
             : new BProgramSyncSnapshot(bprog, threadSnapshots, modifications.apply(dataStore), externalEvents, violationTag.get());
@@ -162,6 +169,7 @@ public class BProgramSyncSnapshot {
     /**
      * Runs the event step of {@code sms} inside a Rhino context, with
      * {@code bp.store} closed. JavaScript errors become BPjs exceptions.
+     * @throws FailedAssertionException if a {@code bp.ASSERT} failed in the step.
      */
     private Success runEventStep(BEvent anEvent, StorageModificationStrategy sms) {
         // Restored rather than cleared, as a step may run another b-program.
@@ -171,6 +179,9 @@ public class BProgramSyncSnapshot {
             
         } catch ( WrappedException we ) {
             Throwable cause = we.getWrappedException();
+            if ( cause instanceof FailedAssertionException ) {
+                throw (FailedAssertionException)cause;
+            }
             if ( cause instanceof BPjsException ) {
                 throw (BPjsException)cause;
             }
