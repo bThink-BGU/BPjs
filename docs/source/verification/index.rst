@@ -60,7 +60,7 @@ The analysis process involves a few classes of note. When writing new types of a
   The forgetful visited state store (``ForgetfulVisitedStateStore``) is useful for traversing all graph's edges, since it does not stop a scan when it arrives at a node it already visited. The scan is still resilient to cycles - these are detected by looking at the DFS stack, not the visited state store.
 
 .. warning::
-  The verifier copies and compares b-thread states. ``Set``, ``Map``, ``Date``, typed arrays, and serializable Java lists, maps, and arrays are supported; the order of ``Set`` and ``Map`` items is ignored when comparing. The contents of the following are lost or ignored, so do not keep them across a ``bp.sync``: ``WeakMap``, ``WeakSet``, ``Promise``, getters and setters, properties whose names are symbols, and iterators over a ``Set`` or a ``Map``. In particular, instead of calling ``bp.sync`` inside ``for (let x of aSet)``, loop over ``Array.from(aSet)``.
+  When a b-program contains ``WeakMap``, ``WeakSet``, ``Promise``, getters and setters, properties whose names are symbols, or iterators over a ``Set`` or a ``Map``, do no use ``bp.sync`` inside a ``for (let x of aSet)`` loop. Instead, traverse ``aSet`` by iterating over ``Array.from(aSet)``. The reason is that the verifier copies and compares b-thread states, and currently cannot reliably copy these constructs.  
 
 
 Verifying Safety Properties

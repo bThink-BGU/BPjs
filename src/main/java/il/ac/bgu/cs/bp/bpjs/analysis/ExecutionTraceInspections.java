@@ -34,6 +34,7 @@ import il.ac.bgu.cs.bp.bpjs.model.BProgramSyncSnapshot;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import static java.util.stream.Collectors.joining;
@@ -71,8 +72,8 @@ public class ExecutionTraceInspections {
         trace -> {
             if ( trace.isCyclic() ) return Optional.empty(); 
             BProgramSyncSnapshot curState = trace.getLastState();
-            if (!trace.getLastState().isStateValid()) {
-                return Optional.of(new DetectedSafetyViolation(trace.getLastState().getViolationTag(), trace));
+            if (!curState.isStateValid()) {
+                return Optional.of(new DetectedSafetyViolation(curState.getViolationTag(), trace));
             } else return Optional.empty();
     });
     
@@ -143,13 +144,10 @@ public class ExecutionTraceInspections {
         @Override
         public Optional<Violation> inspectTrace(ExecutionTrace trace) {
             if ( ! trace.isCyclic() ) return Optional.empty();
-            Set<String> alwaysHots = null;
-            for ( ExecutionTrace.Entry nd : trace.getFinalCycle() ) {
-                if ( alwaysHots == null ) {
-                    alwaysHots = new HashSet<>(nd.getHotBThreadNames());
-                } else {
-                    alwaysHots.retainAll(nd.getHotBThreadNames());
-                }
+            final List<ExecutionTrace.Entry> finalCycle = trace.getFinalCycle();
+            Set<String> alwaysHots = new HashSet<>(finalCycle.get(0).getHotBThreadNames());
+            for ( ExecutionTrace.Entry nd : finalCycle ) {
+                alwaysHots.retainAll(nd.getHotBThreadNames());
                 if ( alwaysHots.isEmpty() ) return Optional.empty();
             }
             return Optional.of(new HotBThreadViolation(trace, alwaysHots));
