@@ -42,9 +42,10 @@ public interface StorageModificationStrategy {
      * <p>
      * The method runs inside an entered Rhino context, so it can run JavaScript.
      * That JavaScript cannot use {@code bp.store} of this b-program: the store is
-     * changed only through the returned modifications. JavaScript errors,
-     * including a failed {@code bp.ASSERT}, are thrown as
+     * changed only through the returned modifications. JavaScript errors are thrown as
      * {@link il.ac.bgu.cs.bp.bpjs.exceptions.BPjsRuntimeException}.
+     * A failed {@code bp.ASSERT} is a failed assertion, as in a b-thread:
+     * the program stops, and no b-thread is interrupted or resumed.
      * 
      * @param event the selected event.
      * @param bpss the b-program sync snapshot the event was selected in.

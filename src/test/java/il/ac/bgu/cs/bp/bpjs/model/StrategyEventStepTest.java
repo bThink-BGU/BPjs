@@ -4,12 +4,15 @@ import il.ac.bgu.cs.bp.bpjs.BPjs;
 import il.ac.bgu.cs.bp.bpjs.analysis.DfsBProgramVerifier;
 import il.ac.bgu.cs.bp.bpjs.analysis.ExecutionTraceInspection;
 import il.ac.bgu.cs.bp.bpjs.analysis.VerificationResult;
+import il.ac.bgu.cs.bp.bpjs.analysis.violations.DetectedSafetyViolation;
 import il.ac.bgu.cs.bp.bpjs.analysis.violations.JsErrorViolation;
+import il.ac.bgu.cs.bp.bpjs.analysis.violations.Violation;
 import il.ac.bgu.cs.bp.bpjs.exceptions.BPjsRuntimeException;
 import il.ac.bgu.cs.bp.bpjs.execution.BProgramRunner;
 import il.ac.bgu.cs.bp.bpjs.execution.jsproxy.MapProxy;
 import il.ac.bgu.cs.bp.bpjs.execution.listeners.BProgramRunnerListenerAdapter;
 import il.ac.bgu.cs.bp.bpjs.execution.listeners.InMemoryEventLoggingListener;
+import il.ac.bgu.cs.bp.bpjs.execution.tasks.FailedAssertionException;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
@@ -101,17 +104,26 @@ public class StrategyEventStepTest {
         assertTrue(violation.describe(), violation.getThrownException().getMessage().startsWith("JavaScript Error: "));
     }
 
-    /** The step cannot fail an assertion: a failed {@code bp.ASSERT} in it is an error. */
+    /** A failed {@code bp.ASSERT} in the step is a failed assertion, as in a b-thread. */
     @Test
-    public void failedAssertionIsAnError_run() {
-        Exception error = runError(onEvent("go", bpss -> call(bpss, "failIt")));
-        assertTrue(error.getMessage(), error.getMessage().startsWith("JavaScript Error: "));
+    public void failedAssertion_run() {
+        assertStepAssertionFailsInRun(onEvent("go", bpss -> call(bpss, "failIt")));
     }
 
     @Test
-    public void failedAssertionIsAnError_dfs() throws Exception {
-        JsErrorViolation violation = verifyError(onEvent("go", bpss -> call(bpss, "failIt")));
-        assertTrue(violation.describe(), violation.getThrownException().getMessage().startsWith("JavaScript Error: "));
+    public void failedAssertion_dfs() throws Exception {
+        assertStepAssertionFailsInDfs(onEvent("go", bpss -> call(bpss, "failIt")));
+    }
+
+    /** The same holds for a strategy that throws the exception of the assertion itself. */
+    @Test
+    public void failedAssertionThrownByTheStrategy_run() {
+        assertStepAssertionFailsInRun(onEvent("go", bpss -> { throw new FailedAssertionException("boom"); }));
+    }
+
+    @Test
+    public void failedAssertionThrownByTheStrategy_dfs() throws Exception {
+        assertStepAssertionFailsInDfs(onEvent("go", bpss -> { throw new FailedAssertionException("boom"); }));
     }
 
     /** A BPjs exception thrown in JavaScript the step runs is thrown as is. */
@@ -412,6 +424,46 @@ public class StrategyEventStepTest {
         VerificationResult res = new DfsBProgramVerifier().verify(sut);
         assertTrue(res.isViolationFound());
         return (JsErrorViolation) res.getViolation().get();
+    }
+
+    /** Runs {@link #FAILING} with {@code sms}: the step of {@code go} fails an assertion, and no b-thread advances. */
+    private static void assertStepAssertionFailsInRun(StorageModificationStrategy sms) {
+        BProgram sut = new StringBProgram(FAILING);
+        sut.setStorageModificationStrategy(sms);
+        BProgramRunner rnr = new BProgramRunner(sut);
+        var events = rnr.addListener(new InMemoryEventLoggingListener());
+        List<Exception> errors = recordErrors(rnr);
+        List<SafetyViolationTag> failed = new ArrayList<>();
+        rnr.addListener(new BProgramRunnerListenerAdapter() {
+            @Override
+            public void assertionFailed(BProgram bp, SafetyViolationTag theFailedAssertion) {
+                failed.add(theFailedAssertion);
+            }
+        });
+        rnr.run();
+
+        assertEquals(List.of(), errors);
+        assertEquals(1, failed.size());
+        assertStepAssertion(failed.get(0));
+        assertEquals(List.of("go"), events.eventNames());
+    }
+
+    private static void assertStepAssertionFailsInDfs(StorageModificationStrategy sms) throws Exception {
+        BProgram sut = new StringBProgram(FAILING);
+        sut.setStorageModificationStrategy(sms);
+        VerificationResult res = new DfsBProgramVerifier().verify(sut);
+
+        assertTrue(res.isViolationFound());
+        Violation violation = res.getViolation().get();
+        assertTrue(violation.describe(), violation instanceof DetectedSafetyViolation);
+        assertStepAssertion(((DetectedSafetyViolation) violation).getDetectedViolation());
+        assertEquals(List.of("go"), traceEventNames(violation.getCounterExampleTrace()));
+    }
+
+    private static void assertStepAssertion(SafetyViolationTag tag) {
+        assertTrue(String.valueOf(tag), tag instanceof FailedAssertionViolation);
+        assertEquals("boom", tag.getMessage());
+        assertEquals("---event_step", ((FailedAssertionViolation) tag).getBThreadName());
     }
 
     private static void assertStoreRefusal(Throwable error) {
