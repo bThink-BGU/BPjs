@@ -55,7 +55,7 @@ public class StreamObjectStubTest {
         assertNotEquals(instance, new StreamObjectStub("testStub", "XX SOMEDATAX"));
         assertNotEquals(instance, new StreamObjectStub("XX testStub", "SOMEDATA"));
         
-        var set = new HashSet<>();
+        var set = new HashSet<StreamObjectStub>();
         set.add( new StreamObjectStub("testStub", "SOMEDATA") );
         set.add( new StreamObjectStub("testStub", "SOME xx DATA") );
         set.add( new StreamObjectStub("test xx Stub", "SOMEDATA") );
@@ -135,7 +135,7 @@ public class StreamObjectStubTest {
     /** Older versions saved sets using this stub, with an implicit version number. */
     @Test
     public void setsSavedByOlderVersionsCanBeRead() {
-        assertEquals(5752375498956549553L,
+        assertEquals(5752375498956549553L, // Serival version UUID for BuiltInStubber.NativeSetStub. It's private so we use a literal.
             java.io.ObjectStreamClass.lookup(BuiltInStubber.NativeSetStub.class).getSerialVersionUID());
 
         StreamObjectStub saved = new BuiltInStubber.NativeSetStub(java.util.Set.of("a"));

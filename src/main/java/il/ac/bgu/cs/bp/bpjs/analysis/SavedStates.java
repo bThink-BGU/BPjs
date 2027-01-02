@@ -10,8 +10,7 @@ import java.util.Arrays;
 import org.mozilla.javascript.Context;
 
 /**
- * Compact forms of a b-program's states. Shared by the visited state store and the current
- * path, so that each state is serialized once.
+ * Stores states of a {@link BProgramSyncSnapshot} in a compact form.
  */
 class SavedStates {
 
@@ -67,8 +66,8 @@ class SavedStates {
     }
 
     private SnapshotArchive archive;
-    // Consecutive calls usually ask about the same state.
-    private BProgramSyncSnapshot lastSnapshot;
+    /** Consecutive calls usually ask about the same state, so we cache it. */
+    private BProgramSyncSnapshot recentSnapshot;
     private State last;
 
     /**
@@ -77,12 +76,12 @@ class SavedStates {
      */
     void keepLive(BProgramSyncSnapshot startState) {
         last = new State(hash(startState), null, startState);
-        lastSnapshot = startState;
+        recentSnapshot = startState;
     }
 
     /** Returns the compact form of a state, or keeps the state itself if it cannot be serialized. */
     State of(BProgramSyncSnapshot snapshot) {
-        if (snapshot == lastSnapshot) return last;
+        if (snapshot == recentSnapshot) return last;
         if (archive == null) {
             archive = new SnapshotArchive(snapshot.getBProgram());
         }
@@ -95,7 +94,7 @@ class SavedStates {
         } catch (IOException | RuntimeException ex) {
             last = new State(hash, null, snapshot);
         }
-        lastSnapshot = snapshot;
+        recentSnapshot = snapshot;
         return last;
     }
 
@@ -103,9 +102,9 @@ class SavedStates {
     boolean isLast(State state) {
         if (state == last) return true;
         if (state.hash != last.hash) return false;
-        if (!state.isSerialized()) return state.live.equals(lastSnapshot);
+        if (!state.isSerialized()) return state.live.equals(recentSnapshot);
         byte[] stateBytes = state.getBytes();
-        return Arrays.equals(stateBytes, last.bytes) || state.rebuild(stateBytes).equals(lastSnapshot);
+        return Arrays.equals(stateBytes, last.bytes) || state.rebuild(stateBytes).equals(recentSnapshot);
     }
 
 
