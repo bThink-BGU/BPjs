@@ -2,6 +2,7 @@
 
 ## 2026-12
 
+* :bug: A failed `bp.ASSERT` in the top-level code of a b-program is a failed assertion, named `---init_code`; it was reported as an error. A failed `bp.ASSERT` that JavaScript catches and throws again is a failed assertion too; in a b-thread it was thrown out of the run or the verification.
 * :bug: A b-thread registered with data (`bp.registerBThread(name, data, func)`) can call `bp.fork()` before its first synchronization point. Before, this failed with a `NullPointerException`.
 * :bug: A failed `bp.ASSERT` in an interrupt handler fails the run, and is a violation in verification. Before, it was ignored.
 * :bug: Calling `bp.fork` in an interrupt handler, or anywhere else outside of a b-thread, is reported as an error. Before, it threw a `ContinuationPending` out of the run.

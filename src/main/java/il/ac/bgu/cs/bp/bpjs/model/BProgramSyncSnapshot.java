@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import static java.util.stream.Collectors.toList;
 import static java.util.stream.Collectors.toSet;
@@ -188,7 +189,9 @@ public class BProgramSyncSnapshot {
             throw new BPjsRuntimeException("JavaScript Error: " + we.getMessage(), we);
             
         } catch ( RhinoException re ) {
-            throw new BPjsRuntimeException("JavaScript Error: " + re.getMessage(), re);
+            // An assertion that the step's JavaScript caught and threw again is still a failed assertion.
+            throw FailedAssertionException.findIn(re).map( fae -> (RuntimeException)fae )
+                .orElseGet( () -> new BPjsRuntimeException("JavaScript Error: " + re.getMessage(), re) );
             
         } finally {
             BProgramJsProxy.setEventStepProgram(outerStepProgram);
@@ -332,8 +335,14 @@ public class BProgramSyncSnapshot {
                                     listeners.forEach( l -> l.error(bprog, e));
                                 }
                             } catch ( RhinoException re ) {
-                                BPjsRuntimeException e = new BPjsRuntimeException("JavaScript Error: " + re.getMessage(), re);
-                                listeners.forEach( l -> l.error(bprog, e));
+                                Optional<FailedAssertionException> failed = FailedAssertionException.findIn(re);
+                                if ( failed.isPresent() ) {
+                                    // the handler caught the assertion and threw it again
+                                    violationTag.compareAndSet(null, new FailedAssertionViolation(failed.get().getMessage(), bt.getName()));
+                                } else {
+                                    BPjsRuntimeException e = new BPjsRuntimeException("JavaScript Error: " + re.getMessage(), re);
+                                    listeners.forEach( l -> l.error(bprog, e));
+                                }
                             } finally {
                                 MapProxy<String,Object> changes = BProgramJsProxy.getCurrentChanges();
                                 BProgramJsProxy.clearCurrentBThread();

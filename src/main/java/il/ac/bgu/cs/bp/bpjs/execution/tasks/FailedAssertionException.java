@@ -23,6 +23,14 @@
  */
 package il.ac.bgu.cs.bp.bpjs.execution.tasks;
 
+import java.util.Optional;
+import org.mozilla.javascript.JavaScriptException;
+import org.mozilla.javascript.RhinoException;
+import org.mozilla.javascript.Scriptable;
+import org.mozilla.javascript.ScriptableObject;
+import org.mozilla.javascript.WrappedException;
+import org.mozilla.javascript.Wrapper;
+
 /**
  * An exception class that signals a failed assertion
  * 
@@ -33,6 +41,31 @@ public class FailedAssertionException extends RuntimeException {
     
     public FailedAssertionException(String message) {
         super(message);
+    }
+
+    /**
+     * Finds the failed assertion that {@code re} carries: one thrown by
+     * {@code bp.ASSERT}, or one that JavaScript caught and threw again.
+     * @param re an exception thrown by JavaScript code.
+     * @return The failed assertion, if {@code re} carries one.
+     */
+    public static Optional<FailedAssertionException> findIn(RhinoException re) {
+        Object thrown = null;
+        if ( re instanceof WrappedException ) {
+            thrown = ((WrappedException) re).getWrappedException();
+
+        } else if ( re instanceof JavaScriptException ) {
+            thrown = ((JavaScriptException) re).getValue();
+            if ( thrown instanceof Scriptable && !(thrown instanceof Wrapper) ) {
+                // JavaScript catches a Java exception as an Error that holds it.
+                thrown = ScriptableObject.getProperty((Scriptable) thrown, "javaException");
+            }
+            if ( thrown instanceof Wrapper ) {
+                thrown = ((Wrapper) thrown).unwrap();
+            }
+        }
+        return (thrown instanceof FailedAssertionException)
+            ? Optional.of((FailedAssertionException) thrown) : Optional.empty();
     }
 
     

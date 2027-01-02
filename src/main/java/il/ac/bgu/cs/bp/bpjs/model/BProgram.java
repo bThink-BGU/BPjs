@@ -25,6 +25,7 @@ import org.mozilla.javascript.Scriptable;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.mozilla.javascript.EcmaError;
 import org.mozilla.javascript.EvaluatorException;
+import org.mozilla.javascript.JavaScriptException;
 import org.mozilla.javascript.WrappedException;
 
 /**
@@ -223,7 +224,7 @@ public abstract class BProgram {
         } catch (WrappedException wrapped) {
             try {
                 throw wrapped.getCause();
-            } catch (BPjsException be ) {
+            } catch (BPjsException | FailedAssertionException be ) {
                 throw be;
             } catch ( IllegalStateException ise ) {
                 throw ise;
@@ -234,6 +235,11 @@ public abstract class BProgram {
         } catch (EvaluatorException evalExp) {
             throw new BPjsCodeEvaluationException(evalExp);
             
+        } catch ( JavaScriptException thrown ) {
+            // An assertion that the code caught and threw again is still a failed assertion.
+            throw FailedAssertionException.findIn(thrown).map( fae -> (RuntimeException)fae )
+                .orElseGet( () -> new BPjsRuntimeException("Error evaluating BProgram code: " + thrown.getMessage(), thrown) );
+
         } catch ( Exception exp ) {
             throw new BPjsRuntimeException("Error evaluating BProgram code: " + exp.getMessage(), exp);
         }
